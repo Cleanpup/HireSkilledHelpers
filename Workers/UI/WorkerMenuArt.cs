@@ -11,7 +11,7 @@ internal static class WorkerMenuArt
     internal enum Icon
     {
         Sprout, Water, Harvest, Tend, Home, Coin, Ledger, Chest,
-        Roster, Skills, Mining, Fishing, Foraging, Combat, Hardwood, Explore, Perk,
+        Roster, Skills, Mining, Fishing, Foraging, Combat, Hardwood, Explore, Perk, Axe, Pickaxe,
     }
 
     internal static void Draw(SpriteBatch batch, Icon icon, int x, int y, int pixelSize = 3)
@@ -42,6 +42,8 @@ internal static class WorkerMenuArt
             string itemId = icon switch
             {
                 Icon.Water => "(T)WateringCan",
+                Icon.Axe => "(T)Axe",
+                Icon.Pickaxe => "(T)Pickaxe",
                 Icon.Harvest => "(O)24", // Parsnip.
                 Icon.Tend => "(T)Hoe",
                 Icon.Hardwood => "(O)709",

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Workers/Jobs/WorkerTaskPolicy.cs" />
+    <Compile Include="../../Workers/Dialogue/WorkerSleepingDialogue.cs" />
+    <Compile Include="../../Workers/Jobs/WorkerMiningPolicy.cs" />
+    <Compile Include="../../Workers/Access/WorkerUnlockPolicy.cs" />
+    <Compile Include="../../Workers/Model/WorkerTaskKind.cs" />
+    <Compile Include="../../Workers/Model/WorkerProfession.cs" />
+    <Compile Include="../../Workers/Model/WorkerObstacleReport.cs" />
+    <Compile Include="../ObstacleRouteRosterStub.cs" />
+    <Reference Include="Microsoft.CodeAnalysis"><HintPath>$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.dll</HintPath></Reference>
+    <Reference Include="Microsoft.CodeAnalysis.CSharp"><HintPath>$(MSBuildSDKsPath)/../Roslyn/bincore/Microsoft.CodeAnalysis.CSharp.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

@@ -14,6 +14,12 @@ internal sealed class WorkerRosterEntry
 
     public int SpawnTileY { get; set; }
 
+    /// <summary>Stable unique interior name and floor bunk; legacy saves select one on first rest.</summary>
+    public string RestLocationName { get; set; } = string.Empty;
+    public int RestTileX { get; set; }
+    public int RestTileY { get; set; }
+    public int LastInjuredDay { get; set; } = -1;
+
     public WorkerAppearanceData Appearance { get; set; } = WorkerAppearanceData.CreateDefault();
 
     public WorkerProfession Profession { get; set; } = WorkerProfession.Farmer;
@@ -33,6 +39,8 @@ internal sealed class WorkerRosterEntry
     public WorkerTaskKind? NextDayTask { get; set; }
 
     public int CompletedTaskDay { get; set; } = -1;
+
+    public WorkerDaySchedule Schedule { get; set; } = new();
 
     public WorkerSkillExperience Experience { get; set; } = new();
 
@@ -73,6 +81,10 @@ internal sealed class WorkerRosterEntry
             DisplayName = this.DisplayName,
             SpawnTileX = this.SpawnTileX,
             SpawnTileY = this.SpawnTileY,
+            RestLocationName = this.RestLocationName ?? string.Empty,
+            RestTileX = this.RestTileX,
+            RestTileY = this.RestTileY,
+            LastInjuredDay = this.LastInjuredDay,
             Appearance = this.Appearance?.Clone() ?? WorkerAppearanceData.CreateDefault(),
             Profession = this.Profession,
             ForageLocationName = this.ForageLocationName,
@@ -85,6 +97,7 @@ internal sealed class WorkerRosterEntry
             AssignedTask = this.AssignedTask,
             NextDayTask = this.NextDayTask,
             CompletedTaskDay = this.CompletedTaskDay,
+            Schedule = this.Schedule?.Clone() ?? new(),
             Experience = this.Experience?.Clone() ?? new WorkerSkillExperience(),
             Perks = this.Perks?.Clone() ?? new(),
             Stamina = this.Stamina?.Clone() ?? new(),

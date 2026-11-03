@@ -109,5 +109,11 @@
   "SlayMonsters.3": "I'll handle what I can reach. No sense charging where I can't get through.",
   "SlayMonsters.4": "Eyes open, blade ready. I'd rather spot trouble before it spots me.",
   "SlayMonsters.5": "I'll watch for monsters. You keep an eye on where we're headed.",
-  "SlayMonsters.6": "The sword's ready. Let's hope the monsters are feeling unusually cooperative."
+  "SlayMonsters.6": "The sword's ready. Let's hope the monsters are feeling unusually cooperative.",
+  "Sleeping.1": "Zzz... just five more minutes...",
+  "Sleeping.2": "*Snores softly.*",
+  "Sleeping.3": "Mmm... no more chores... zzz...",
+  "Sleeping.4": "*Mumbles something about a day off.*",
+  "Sleeping.5": "Zzz... leave the tools by the door...",
+  "Sleeping.6": "*Sleeps soundly, worn out from the day's work.*"
 }

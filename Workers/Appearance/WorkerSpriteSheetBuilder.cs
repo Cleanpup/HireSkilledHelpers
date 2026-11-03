@@ -43,8 +43,7 @@ internal sealed class WorkerSpriteSheetBuilder
     {
         GraphicsDevice graphicsDevice = Game1.graphics.GraphicsDevice;
         int outputWidth = FrameWidth * FramesPerRow;
-        int outputHeight = FrameHeight * ((WorkerFishingAnimationPolicy.FirstSheetFrame
-            + WorkerFishingAnimationPolicy.FramesPerDirection * 4) / FramesPerRow);
+        int outputHeight = FrameHeight * (WorkerSleepAnimationManager.SheetFrame / FramesPerRow + 1);
 
         using RenderTarget2D renderTarget = new(
             graphicsDevice,
@@ -136,6 +135,9 @@ internal sealed class WorkerSpriteSheetBuilder
                     index / FramesPerRow, facing, WorkerFishingAnimationPolicy.NativeFrame(facing, pose), facing == 3));
             }
 
+            renderWorker.currentEyes = 1;
+            this.DrawFrame(spriteBatch, renderWorker, new GeneratedFrameSpec(0,
+                WorkerSleepAnimationManager.SheetFrame / FramesPerRow, 2, WorkerSleepAnimationManager.NativeSleepFrame, false));
             spriteBatch.End();
         }
         finally

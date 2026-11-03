@@ -11,14 +11,14 @@ using StardewValley.Tools;
 
 namespace HireSkilledHelpers.Workers;
 
-internal sealed class WorkerBehaviorManager
+internal sealed partial class WorkerBehaviorManager
 {
     private enum WorkerTravelPhase
     {
         None,
         TravellingToFarmTarget,
-        ReturningToFarmhouse,
-        RestingAtFarmhouse,
+        ReturningHome,
+        RestingAtHome,
         CheckingHomeRoute,
         BlockedAtLocation,
     }
@@ -27,6 +27,7 @@ internal sealed class WorkerBehaviorManager
     {
         ExplicitIdle,
         WorkComplete,
+        Rest,
     }
 
     private enum ForagerTargetKind
@@ -117,6 +118,14 @@ internal sealed class WorkerBehaviorManager
         public ReturnHomeReason ReturnReason { get; init; }
     }
 
+    private sealed record CropSearchState(Farm Farm, Point Origin, WorkerTaskKind Assignment,
+        WorkerTaskKind Action, WorkerCropRouteSearch Search, HashSet<Point> Crops);
+    private readonly Dictionary<string, CropSearchState> cropSearches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, (Point Approach, Stack<Point> Route)> preparedCropRoutes = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, Point> cropStandingTiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WorkerCropSearchBudget cropSearchBudget = new();
+    private int firstWorkerIndex;
+
     private const int TravelRetryCooldownTicks = 60;
     private const int MaxReturnHomeRouteAttemptsPerUpdate = 1;
     private const int ReturnHomePlanningBudgetMilliseconds = 100;
@@ -142,7 +151,10 @@ internal sealed class WorkerBehaviorManager
     private readonly WorkerExplorationManager explorationManager;
     private readonly WorkerFishingManager fishingManager;
     private readonly WorkerWorkAnimationManager workAnimations;
-    private readonly HashSet<string> staminaRestingWorkers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WorkerSleepAnimationManager sleepAnimations = new();
+    private readonly Dictionary<string, WorkerNavigationTarget> restDestinations = new();
+    private readonly Dictionary<string, int> restValidationTicks = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> restingWorkers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WorkerRuntimeSnapshot> snapshots = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> completedToday = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Point> activeTargets = new(System.StringComparer.OrdinalIgnoreCase);
@@ -158,7 +170,6 @@ internal sealed class WorkerBehaviorManager
     private readonly Dictionary<string, ForagerSearchState> foragerSearches = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, HashSet<Point>> failedWorkDebris = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Dictionary<Point, int>> failedCropTargets = new(System.StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, Point> lastCropFallbackTargets = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, WorkerObstacleRoutePlanner> homeRoutePlanners = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> lastDebugStates = new(System.StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<Point, string> lastHarvestReadinessStates = new();
@@ -180,8 +191,8 @@ internal sealed class WorkerBehaviorManager
 
     public void HandleWorkerInitialized(NPC? worker, string triggerReason)
     {
-        // The saved farmhouse tile is the overnight home. Idle workers head outdoors
-        // during the day, while DayStarted places the morning crew on the Farm.
+        // Rest destinations are resolved separately from legacy spawn tiles.
+        // Healthy daytime Idle workers head outdoors; DayStarted places the morning crew on the Farm.
         if (worker is not null)
             this.monitor.Log($"{worker.displayName} initialized at {worker.currentLocation?.NameOrUniqueName ?? "unknown"} tile {worker.TilePoint}; waiting for an assignment (trigger: {triggerReason}).", LogLevel.Trace);
     }
@@ -205,12 +216,16 @@ internal sealed class WorkerBehaviorManager
     public void PlaceWorkersOnFarmForMorning() => this.idleMovement.PlaceWorkersOnFarmForMorning();
 
     private bool CanWanderToday(string workerId)
-        => this.workerShellManager.CanWorkerWorkToday(workerId) && !this.workerShellManager.WasDefeatedToday(workerId);
+        => this.workerShellManager.CanWorkerWorkToday(workerId) && !this.workerShellManager.WasDefeatedToday(workerId)
+            && !this.workerShellManager.IsInjuredToday(workerId);
 
     private bool MayFollowDungeon(string workerId) =>
-        !this.workerShellManager.GetWorkerStamina(workerId).Resting
+        Game1.timeOfDay < WorkerRestPolicy.ReturnAt
+        && !this.workerShellManager.IsInjuredToday(workerId)
+        && !this.workerShellManager.WasDefeatedToday(workerId)
+        && !this.workerShellManager.GetWorkerStamina(workerId).Resting
         && this.activePhases.GetValueOrDefault(workerId, WorkerTravelPhase.None)
-            is not (WorkerTravelPhase.ReturningToFarmhouse or WorkerTravelPhase.RestingAtFarmhouse
+            is not (WorkerTravelPhase.ReturningHome or WorkerTravelPhase.RestingAtHome
                 or WorkerTravelPhase.CheckingHomeRoute or WorkerTravelPhase.BlockedAtLocation);
 
     public void HandleHostWarp()
@@ -235,9 +250,14 @@ internal sealed class WorkerBehaviorManager
     {
         if (!this.workerShellManager.IsFeatureUnlocked) return;
         this.navigationManager.Update();
-        this.combatManager.UpdateClientAnimations();
-        this.workAnimations.Update();
-        this.fishingManager.UpdateVisuals();
+        IReadOnlyList<NPC> workers = this.workerShellManager.GetSpawnedWorkers(
+            recoverStale: Context.IsWorldReady && Context.IsMainPlayer && Game1.shouldTimePass() && Game1.activeClickableMenu is null && Game1.CurrentEvent is null);
+        HashSet<NPC> present = workers.ToHashSet();
+        this.combatManager.UpdateClientAnimations(present);
+        this.workAnimations.Update(present);
+        this.fishingManager.UpdateVisuals(present);
+        this.sleepAnimations.Update(present);
+        this.cropSearchBudget.Reset();
 
         if (!Context.IsWorldReady)
         {
@@ -252,7 +272,7 @@ internal sealed class WorkerBehaviorManager
         if (!Game1.shouldTimePass() || Game1.activeClickableMenu is not null || Game1.CurrentEvent is not null)
         {
             // Observe paused clock changes, preventing a menu/event gap from paying out later.
-            foreach (NPC pausedWorker in this.workerShellManager.GetSpawnedWorkers(recoverStale: false))
+            foreach (NPC pausedWorker in workers)
                 if (this.workerShellManager.TryGetWorkerId(pausedWorker, out string pausedId))
                 {
                     this.workerShellManager.ObserveWorkerStamina(pausedId, recovering: false);
@@ -266,8 +286,11 @@ internal sealed class WorkerBehaviorManager
 
         this.UpdateDropCollectionZones();
 
-        foreach (NPC worker in this.workerShellManager.GetSpawnedWorkers())
+        // Rotate priority so a large crew shares the crop budget fairly.
+        int first = workers.Count == 0 ? 0 : (this.firstWorkerIndex = (this.firstWorkerIndex + 1) % workers.Count);
+        for (int offset = 0; offset < workers.Count; offset++)
         {
+            NPC worker = workers[(first + offset) % workers.Count];
             if (!this.workerShellManager.TryGetWorkerId(worker, out string workerId))
             {
                 continue;
@@ -282,57 +305,12 @@ internal sealed class WorkerBehaviorManager
             if (this.workerShellManager.GetFishingProgress(workerId).PendingCatches.Count > 0)
                 this.fishingManager.Deliver(workerId);
 
-            if (this.workerShellManager.GetWorkerProfession(workerId) is WorkerProfession.CombatWorker or WorkerProfession.Miner or WorkerProfession.Fisher
-                && WorkerCombatPolicy.MustBeHomeNow(Game1.timeOfDay) && this.combatManager.EnsureHomeByMidnight(worker))
-            {
-                this.activePhases[workerId] = WorkerTravelPhase.RestingAtFarmhouse;
-                this.fishingManager.Stop(workerId);
-                this.ClearActiveJobState(workerId);
-                this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-                    "Idle", "Home for the night", 0, null);
-                this.workerShellManager.ObserveRuntimeIdle(workerId, true);
-                continue;
-            }
-
+            this.FinishScheduledWindow(worker, workerId);
+            bool restingForSchedule = this.UpdateRestingWorker(worker, workerId);
+            this.TraceScheduleRest(worker, workerId, restingForSchedule);
+            if (restingForSchedule) continue;
+            this.UpdateSchedule(worker, workerId);
             WorkerTaskKind currentAssignment = this.workerShellManager.GetAssignedTask(workerId);
-            WorkerStaminaState stamina = this.workerShellManager.GetWorkerStamina(workerId);
-            bool stationary = worker.controller is null && !this.navigationManager.HasActiveRoute(workerId)
-                && !this.workAnimations.IsActive(worker);
-            bool waiting = this.activePhases.GetValueOrDefault(workerId) == WorkerTravelPhase.RestingAtFarmhouse
-                || this.snapshots.GetValueOrDefault(workerId).State is "Idle" or "Waiting" or "Unavailable";
-            this.workerShellManager.ObserveWorkerStamina(workerId,
-                recovering: stationary && (currentAssignment == WorkerTaskKind.Idle || stamina.Resting || waiting));
-            stamina = this.workerShellManager.GetWorkerStamina(workerId);
-            bool withinHours = currentAssignment == WorkerTaskKind.Fish
-                ? WorkerFishingPolicy.IsWithinWorkHours(Game1.timeOfDay) : WorkerTaskPolicy.IsWithinWorkHours(Game1.timeOfDay);
-            if (stamina.Resting)
-            {
-                if (this.staminaRestingWorkers.Add(workerId))
-                {
-                    this.ClearActiveJobState(workerId);
-                    this.navigationManager.StopTravel(worker);
-                    this.idleMovement.Stop(workerId);
-                    this.fishingManager.Stop(workerId);
-                    this.activePhases[workerId] = WorkerTravelPhase.None;
-                    this.workerShellManager.ObserveWorkerStamina(workerId, recovering: true);
-                }
-                if (withinHours)
-                {
-                    this.snapshots[workerId] = new(currentAssignment, "Resting",
-                        $"Recovering stamina; resumes at {WorkerStaminaPolicy.ResumeThreshold(this.workerShellManager.GetWorkerStamina(workerId)):0}", 0, null);
-                    continue;
-                }
-                if (this.activePhases.GetValueOrDefault(workerId) == WorkerTravelPhase.None)
-                {
-                    this.BeginReturnHome(worker, workerId, ReturnHomeReason.WorkComplete);
-                    continue;
-                }
-            }
-            else if (this.staminaRestingWorkers.Remove(workerId) && withinHours)
-            {
-                this.activePhases[workerId] = WorkerTravelPhase.None;
-                this.retryAfterTicks.Remove(workerId);
-            }
             if (WorkerMiningPolicy.IsMiningTask(currentAssignment) && this.MayFollowDungeon(workerId)
                 && this.workerShellManager.CanWorkerWorkToday(workerId)
                 && this.PrepareMiningWork(worker, workerId, currentAssignment)) continue;
@@ -352,7 +330,7 @@ internal sealed class WorkerBehaviorManager
                 continue;
             }
 
-            if (phase == WorkerTravelPhase.RestingAtFarmhouse
+            if (phase == WorkerTravelPhase.RestingAtHome
                 && this.workerShellManager.GetAssignedTask(workerId) == WorkerTaskKind.Idle
                 && this.CanWanderToday(workerId)
                 && WorkerTaskPolicy.IsWithinWorkHours(Game1.timeOfDay))
@@ -361,7 +339,7 @@ internal sealed class WorkerBehaviorManager
                 phase = WorkerTravelPhase.None;
             }
 
-            if (phase is WorkerTravelPhase.ReturningToFarmhouse or WorkerTravelPhase.RestingAtFarmhouse)
+            if (phase is WorkerTravelPhase.ReturningHome or WorkerTravelPhase.RestingAtHome)
             {
                 this.UpdateReturnHome(worker, workerId, phase);
                 continue;
@@ -411,12 +389,21 @@ internal sealed class WorkerBehaviorManager
 
     public void Reset()
     {
-        this.staminaRestingWorkers.Clear();
+        this.scheduleRetryAfter.Clear();
+        this.scheduleTrace.Clear();
+        this.sleepAnimations.Reset();
+        this.restValidationTicks.Clear();
+        this.restDestinations.Clear();
+        this.restingWorkers.Clear();
         this.activePhases.Clear();
         this.idleMovement.Reset();
         this.snapshots.Clear();
         this.completedToday.Clear();
         this.activeTargets.Clear();
+        this.cropSearches.Clear();
+        this.preparedCropRoutes.Clear();
+        this.cropStandingTiles.Clear();
+        this.firstWorkerIndex = 0;
         this.activeForagerTargets.Clear();
         this.beachBridgeWarningDay = -1;
         this.activeForagerActions.Clear();
@@ -429,7 +416,6 @@ internal sealed class WorkerBehaviorManager
         this.foragerSearches.Clear();
         this.failedWorkDebris.Clear();
         this.failedCropTargets.Clear();
-        this.lastCropFallbackTargets.Clear();
         this.homeRoutePlanners.Clear();
         this.lastDebugStates.Clear();
         this.lastHarvestReadinessStates.Clear();
@@ -446,39 +432,39 @@ internal sealed class WorkerBehaviorManager
 
     public bool TryChangeProfession(string workerId, WorkerProfession profession, out string message)
     {
-        message = "Only the host can change worker professions.";
+        message = WorkerText.Get("message.only-the-host-can-change-worker-professions", "Only the host can change worker professions.");
         if (!Context.IsWorldReady || !Context.IsMainPlayer) return false;
         if (!this.workerShellManager.IsFeatureUnlocked)
         { message = WorkerUnlockPolicy.LockedMessage; return false; }
         if (!Enum.IsDefined(typeof(WorkerProfession), profession)
             || !this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
-        { message = "That worker or profession is not available."; return false; }
+        { message = WorkerText.Get("message.that-worker-or-profession-is-not-available", "That worker or profession is not available."); return false; }
         if (this.workerShellManager.GetWorkerProfession(workerId) == profession)
-        { message = $"{worker.displayName} is already a {WorkerTaskPolicy.GetProfessionLabel(profession)}."; return true; }
+        { message = WorkerText.Get("message.is-already-a", "{{displayName}} is already a {{profession}}.", ("displayName", worker.displayName), ("profession", WorkerTaskPolicy.GetProfessionLabel(profession))); return true; }
 
         // Exit old dungeon floors and stop old tools/casts before changing role metadata.
         if (!this.TryAssignTask(workerId, WorkerTaskKind.Idle, out message)) return false;
         if (!this.workerShellManager.TrySetProfession(workerId, profession))
-        { message = "The worker's profession could not be changed."; return false; }
-        message = $"{worker.displayName} is now a {WorkerTaskPolicy.GetProfessionLabel(profession)}. Choose a new order.";
+        { message = WorkerText.Get("message.the-worker-s-profession-could-not-be", "The worker's profession could not be changed."); return false; }
+        message = WorkerText.Get("message.is-now-a-choose-a-new-order", "{{displayName}} is now a {{profession}}. Choose a new order.", ("displayName", worker.displayName), ("profession", WorkerTaskPolicy.GetProfessionLabel(profession)));
         return true;
     }
 
     public bool TryAssignTask(string workerId, WorkerTaskKind task, out string message)
         => this.TryAssignTask(workerId, task, out message, preserveDailyOrder: false);
 
-    private bool TryAssignTask(string workerId, WorkerTaskKind task, out string message, bool preserveDailyOrder)
+    private bool TryAssignTask(string workerId, WorkerTaskKind task, out string message, bool preserveDailyOrder, bool fromSchedule = false)
     {
         message = string.Empty;
         if (!Enum.IsDefined(typeof(WorkerTaskKind), task) || !this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
         {
-            message = $"Worker '{workerId}' was not found.";
+            message = WorkerText.Get("message.worker-was-not-found", "Worker '{{workerId}}' was not found.", ("workerId", workerId));
             return false;
         }
         WorkerProfession profession = this.workerShellManager.GetWorkerProfession(workerId);
         if (!WorkerTaskPolicy.IsTaskAllowed(profession, task))
         {
-            message = $"{WorkerTaskPolicy.GetProfessionLabel(profession)} workers can't perform that job.";
+            message = WorkerText.Get("message.workers-can-t-perform-that-job", "{{profession}} workers can't perform that job.", ("profession", WorkerTaskPolicy.GetProfessionLabel(profession)));
             return false;
         }
         if (task == WorkerTaskKind.Fish && Context.IsMainPlayer
@@ -499,13 +485,18 @@ internal sealed class WorkerBehaviorManager
         WorkerTaskKind previousTask = this.workerShellManager.GetAssignedTask(workerId);
         if (!this.workerShellManager.TrySetAssignedTask(workerId, task, preserveDailyOrder))
         {
-            message = "Only the host can assign worker tasks.";
+            message = WorkerText.Get("message.only-the-host-can-assign-worker-tasks", "Only the host can assign worker tasks.");
             return false;
         }
+        if (!preserveDailyOrder && !fromSchedule) this.workerShellManager.PauseScheduleForManualOrder(workerId);
         this.PreserveCancelledDrops(worker, workerId, previousTask);
         this.navigationManager.StopTravel(worker);
         this.idleMovement.Stop(workerId);
-        this.staminaRestingWorkers.Remove(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.combatManager.Stop(workerId);
         this.explorationManager.Stop(workerId);
         this.fishingManager.Stop(workerId);
@@ -529,21 +520,20 @@ internal sealed class WorkerBehaviorManager
         this.foragerSearches.Remove(workerId);
         this.failedWorkDebris.Remove(workerId);
         this.failedCropTargets.Remove(workerId);
-        this.lastCropFallbackTargets.Remove(workerId);
         if (task == WorkerTaskKind.Idle)
         {
             if (worker.currentLocation is Farm && this.CanWanderToday(workerId)
                 && WorkerTaskPolicy.IsWithinWorkHours(Game1.timeOfDay))
-                this.snapshots[workerId] = new WorkerRuntimeSnapshot(task, "Idle", "Looking around the Farm", 0, null);
+                this.snapshots[workerId] = new WorkerRuntimeSnapshot(task, "Idle", WorkerText.Get("message.looking-around-the-farm", "Looking around the Farm"), 0, null);
             else
                 this.BeginReturnHome(worker, workerId, ReturnHomeReason.ExplicitIdle);
         }
         else
         {
-            this.snapshots[workerId] = new WorkerRuntimeSnapshot(task, "Selecting", $"Assigned: {WorkerTaskPolicy.GetTaskLabel(task)}", 0, null);
+            this.snapshots[workerId] = new WorkerRuntimeSnapshot(task, "Selecting", WorkerText.Get("message.assigned", "Assigned: {{task}}", ("task", WorkerTaskPolicy.GetTaskLabel(task))), 0, null);
         }
         this.LogState(workerId, worker, $"assignment changed to {task}");
-        message = $"{worker.displayName} is now assigned to {WorkerTaskPolicy.GetTaskLabel(task)}.";
+        message = WorkerText.Get("message.is-now-assigned-to", "{{displayName}} is now assigned to {{task}}.", ("displayName", worker.displayName), ("task", WorkerTaskPolicy.GetTaskLabel(task)));
         return true;
     }
 
@@ -569,7 +559,12 @@ internal sealed class WorkerBehaviorManager
 
     public void StopWorker(string workerId)
     {
-        this.staminaRestingWorkers.Remove(workerId);
+        this.scheduleTrace.Remove(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.idleMovement.Stop(workerId);
         this.explorationManager.DeliverPendingLoot(workerId);
         this.fishingManager.Deliver(workerId);
@@ -588,7 +583,6 @@ internal sealed class WorkerBehaviorManager
         this.foragerSearches.Remove(workerId);
         this.failedWorkDebris.Remove(workerId);
         this.failedCropTargets.Remove(workerId);
-        this.lastCropFallbackTargets.Remove(workerId);
         this.activePhases.Remove(workerId);
         this.completedToday.Remove(workerId);
         this.combatManager.Stop(workerId);
@@ -597,6 +591,9 @@ internal sealed class WorkerBehaviorManager
     private void ClearActiveJobState(string workerId)
     {
         this.workAnimations.Stop(workerId);
+        this.cropSearches.Remove(workerId);
+        this.preparedCropRoutes.Remove(workerId);
+        this.cropStandingTiles.Remove(workerId);
         this.activeTargets.Remove(workerId);
         this.activeForagerTargets.Remove(workerId);
         this.activeForagerActions.Remove(workerId);
@@ -609,14 +606,19 @@ internal sealed class WorkerBehaviorManager
     {
         if (!this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
         {
-            message = $"Worker '{workerId}' was not found.";
+            message = WorkerText.Get("message.worker-was-not-found", "Worker '{{workerId}}' was not found.", ("workerId", workerId));
             return false;
         }
 
         if (!this.workerShellManager.TrySetForageLocation(workerId, locationName, out message))
             return false;
 
-        this.staminaRestingWorkers.Remove(workerId);
+        this.workerShellManager.PauseScheduleForManualOrder(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.navigationManager.StopWorker(worker);
         this.ClearActiveJobState(workerId);
         this.activePhases[workerId] = WorkerTravelPhase.None;
@@ -628,13 +630,18 @@ internal sealed class WorkerBehaviorManager
     {
         if (!this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
         {
-            message = $"Worker '{workerId}' was not found.";
+            message = WorkerText.Get("message.worker-was-not-found", "Worker '{{workerId}}' was not found.", ("workerId", workerId));
             return false;
         }
         string previousArea = this.workerShellManager.GetCombatArea(workerId);
         if (!this.workerShellManager.TrySetCombatArea(workerId, area, out message))
             return false;
-        this.staminaRestingWorkers.Remove(workerId);
+        this.workerShellManager.PauseScheduleForManualOrder(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.navigationManager.StopWorker(worker);
         this.combatManager.ExitGeneratedFloorForReturn(worker, previousArea);
         this.combatManager.Stop(workerId);
@@ -650,12 +657,17 @@ internal sealed class WorkerBehaviorManager
     {
         if (!this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
         {
-            message = $"Worker '{workerId}' was not found.";
+            message = WorkerText.Get("message.worker-was-not-found", "Worker '{{workerId}}' was not found.", ("workerId", workerId));
             return false;
         }
         string previousArea = this.workerShellManager.GetMiningArea(workerId);
         if (!this.workerShellManager.TrySetMiningArea(workerId, area, out message)) return false;
-        this.staminaRestingWorkers.Remove(workerId);
+        this.workerShellManager.PauseScheduleForManualOrder(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.dungeonTravel.ExitGeneratedFloorForReturn(worker, previousArea);
         this.navigationManager.StopWorker(worker);
         this.ClearActiveJobState(workerId);
@@ -668,9 +680,14 @@ internal sealed class WorkerBehaviorManager
     public bool TrySetFishingArea(string workerId, string area, out string message)
     {
         if (!this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
-        { message = $"Worker '{workerId}' was not found."; return false; }
+        { message = WorkerText.Get("message.worker-was-not-found", "Worker '{{workerId}}' was not found.", ("workerId", workerId)); return false; }
         if (!this.workerShellManager.TrySetFishingArea(workerId, area, out message)) return false;
-        this.staminaRestingWorkers.Remove(workerId);
+        this.workerShellManager.PauseScheduleForManualOrder(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.fishingManager.Stop(workerId);
         this.navigationManager.StopWorker(worker);
         this.ClearActiveJobState(workerId);
@@ -683,12 +700,17 @@ internal sealed class WorkerBehaviorManager
     {
         if (!this.workerShellManager.TryGetWorker(workerId, out NPC? worker) || worker is null)
         {
-            message = $"Worker '{workerId}' was not found.";
+            message = WorkerText.Get("message.worker-was-not-found", "Worker '{{workerId}}' was not found.", ("workerId", workerId));
             return false;
         }
         if (!this.workerShellManager.TrySetExplorationArea(workerId, area, out message))
             return false;
-        this.staminaRestingWorkers.Remove(workerId);
+        this.workerShellManager.PauseScheduleForManualOrder(workerId);
+        this.restingWorkers.Remove(workerId);
+        this.restValidationTicks.Remove(workerId);
+        this.restDestinations.Remove(workerId);
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? restingWorker) && restingWorker is not null)
+            this.sleepAnimations.SetSleeping(restingWorker, false);
         this.navigationManager.StopWorker(worker);
         this.combatManager.ExitGeneratedFloorForReturn(worker, this.workerShellManager.GetCombatArea(workerId));
         this.combatManager.Stop(workerId);
@@ -704,15 +726,15 @@ internal sealed class WorkerBehaviorManager
     {
         WorkerRuntimeSnapshot current = this.snapshots.TryGetValue(workerId, out WorkerRuntimeSnapshot snapshot)
             ? snapshot
-            : new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId), "Idle", "Waiting for an assignment", 0, null);
+            : new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId), "Idle", WorkerText.Get("message.waiting-for-an-assignment", "Waiting for an assignment"), 0, null);
         if (!Context.IsMainPlayer && current.AssignedTask == WorkerTaskKind.Idle)
         {
             this.workerShellManager.TryGetWorker(workerId, out NPC? idleWorker);
             if (idleWorker?.currentLocation is Farm)
                 current = current with { State = idleWorker.controller is null ? "Idle" : "Traveling",
-                    Status = idleWorker.controller is null ? "Looking around the Farm" : "Walking around the Farm" };
+                    Status = idleWorker.controller is null ? WorkerText.Get("message.looking-around-the-farm", "Looking around the Farm") : WorkerText.Get("message.walking-around-the-farm", "Walking around the Farm") };
             else if (idleWorker?.currentLocation?.NameOrUniqueName == TestWorkerDefinition.LocationName)
-                current = current with { State = "Idle", Status = "At home" };
+                current = current with { State = "Idle", Status = WorkerText.Get("message.at-home", "At home") };
         }
         WorkerExplorationProgress progress = this.workerShellManager.GetExplorationProgress(workerId);
         if (!Context.IsMainPlayer && WorkerExplorationPolicy.IsExpedition(current.AssignedTask))
@@ -722,7 +744,7 @@ internal sealed class WorkerBehaviorManager
             bool atEntrance = worker?.currentLocation?.NameOrUniqueName == WorkerExplorationAreaCatalog.Entrance(area);
             string activity = current.AssignedTask == WorkerTaskKind.MiningExpedition ? "Mining" : "Exploring";
             current = current with { State = atEntrance ? activity : "Idle", Status = atEntrance
-                ? $"{activity} {WorkerExplorationAreaCatalog.GetLabel(area)}: {progress.Minutes}/60 minutes" : "Away from exploration entrance" };
+                ? WorkerText.Get("message.60-minutes", "{{activity}} {{area}}: {{minutes}}/60 minutes", ("activity", WorkerText.State(activity)), ("area", WorkerExplorationAreaCatalog.GetLabel(area)), ("minutes", progress.Minutes)) : WorkerText.Get("message.away-from-exploration-entrance", "Away from exploration entrance") };
         }
         WorkerFishingProgress fishing = this.workerShellManager.GetFishingProgress(workerId);
         if (!Context.IsMainPlayer && current.AssignedTask == WorkerTaskKind.Fish)
@@ -730,15 +752,18 @@ internal sealed class WorkerBehaviorManager
             this.workerShellManager.TryGetWorker(workerId, out NPC? worker);
             bool casting = worker?.modData.ContainsKey(WorkerFishingManager.VisualKey) == true;
             current = current with { State = casting ? "Fishing" : "Idle", Status = casting
-                ? $"Fishing at {WorkerFishingAreaCatalog.Label(this.workerShellManager.GetFishingArea(workerId))}: {fishing.Minutes}/{this.workerShellManager.GetFishingMinutes(workerId)} minutes"
-                : "Away from fishing shore" };
+                ? WorkerText.Get("message.fishing-at-minutes", "Fishing at {{area}}: {{elapsed}}/{{duration}} minutes", ("area", WorkerFishingAreaCatalog.Label(this.workerShellManager.GetFishingArea(workerId))), ("elapsed", fishing.Minutes), ("duration", this.workerShellManager.GetFishingMinutes(workerId)))
+                : WorkerText.Get("message.away-from-fishing-shore", "Away from fishing shore") };
             if (!casting && worker?.modData.ContainsKey(WorkerFishingManager.NoSpotKey) == true)
                 current = current with { State = WorkerFishingShoreSearch.NoSpotState, Status = WorkerFishingShoreSearch.NoFarmSpotMessage };
         }
+        if (this.workerShellManager.TryGetWorker(workerId, out NPC? sleeper) && sleeper is not null
+            && WorkerSleepAnimationManager.IsSleeping(sleeper))
+            return current with { State = "Resting", Status = WorkerText.Get("message.sleeping-at-bunk", "Sleeping at bunk") };
         bool withinStaminaWorkHours = current.AssignedTask == WorkerTaskKind.Fish
             ? WorkerFishingPolicy.IsWithinWorkHours(Game1.timeOfDay) : WorkerTaskPolicy.IsWithinWorkHours(Game1.timeOfDay);
         if (withinStaminaWorkHours && this.workerShellManager.GetWorkerStamina(workerId).Resting)
-            current = current with { State = "Resting", Status = $"Recovering stamina; resumes at {WorkerStaminaPolicy.ResumeThreshold(this.workerShellManager.GetWorkerStamina(workerId)):0}" };
+            current = current with { State = "Resting", Status = WorkerText.Get("message.recovering-stamina-resumes-at", "Recovering stamina; resumes at {{threshold}}", ("threshold", $"{WorkerStaminaPolicy.ResumeThreshold(this.workerShellManager.GetWorkerStamina(workerId)):0}")) };
         return current with { CompletedToday = this.completedToday.GetValueOrDefault(workerId)
             + (fishing.Day == Game1.Date.TotalDays ? fishing.CompletedCatches : 0)
             + (progress.Day == Game1.Date.TotalDays ? progress.CompletedRuns : 0) };
@@ -811,7 +836,7 @@ internal sealed class WorkerBehaviorManager
 
     private void UpdateReturnHome(NPC worker, string workerId, WorkerTravelPhase phase)
     {
-        if (phase == WorkerTravelPhase.RestingAtFarmhouse)
+        if (phase == WorkerTravelPhase.RestingAtHome)
         {
             return;
         }
@@ -831,13 +856,13 @@ internal sealed class WorkerBehaviorManager
             && worker.controller is null)
         {
             this.navigationManager.ApplyIdlePose(worker);
-            this.activePhases[workerId] = WorkerTravelPhase.RestingAtFarmhouse;
+            this.activePhases[workerId] = WorkerTravelPhase.RestingAtHome;
             this.retryAfterTicks.Remove(workerId);
             this.nextReturnCandidateIndex.Remove(workerId);
             WorkerTaskKind assignment = this.workerShellManager.GetAssignedTask(workerId);
             string status = this.returnReasons.GetValueOrDefault(workerId, ReturnHomeReason.WorkComplete) == ReturnHomeReason.ExplicitIdle
-                ? "Idle at home"
-                : "Work complete; resting at home";
+                ? WorkerText.Get("message.idle-at-home", "Idle at home")
+                : WorkerText.Get("message.work-complete-resting-at-home", "Work complete; resting at home");
             this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Idle", status, 0, null);
             this.workerShellManager.ObserveRuntimeIdle(workerId, true);
             this.LogState(workerId, worker, status);
@@ -856,10 +881,9 @@ internal sealed class WorkerBehaviorManager
             return;
         }
 
-        HashSet<Point> reserved = this.returnTargets
+        WorkerNavigationTarget[] reserved = this.returnTargets
             .Where(pair => !string.Equals(pair.Key, workerId, System.StringComparison.OrdinalIgnoreCase))
-            .Select(pair => pair.Value.Tile)
-            .ToHashSet();
+            .Select(pair => pair.Value).ToArray();
         HashSet<Point> allowed = this.workerShellManager.GetWorkerReturnTargets(worker, reserved)
             .Select(candidate => candidate.Tile)
             .ToHashSet();
@@ -877,6 +901,7 @@ internal sealed class WorkerBehaviorManager
     private void BeginReturnHome(NPC worker, string workerId, ReturnHomeReason reason)
     {
         if (reason == ReturnHomeReason.WorkComplete
+            && !this.workerShellManager.IsInjuredToday(workerId)
             && WorkerTaskPolicy.ShouldIdleAfterWorkComplete(this.workerShellManager.GetAssignedTask(workerId),
                 Game1.timeOfDay, this.workerShellManager.CanWorkerWorkToday(workerId),
                 this.workerShellManager.GetWorkerStamina(workerId).Resting,
@@ -885,6 +910,7 @@ internal sealed class WorkerBehaviorManager
         {
             // Use the exact manual Idle transition: persist the order, clear job state,
             // leave generated floors safely, and let daytime Farm wandering take over.
+            this.TraceScheduleCompleted(worker, workerId);
             this.LogState(workerId, worker, "work complete; switched to idle/return home");
             return;
         }
@@ -894,20 +920,19 @@ internal sealed class WorkerBehaviorManager
             this.dungeonTravel.ExitGeneratedFloorForReturn(worker, this.workerShellManager.GetMiningArea(workerId),
                 () => this.ClearMiningFloorState(workerId));
         if (!this.activePhases.TryGetValue(workerId, out WorkerTravelPhase previousPhase)
-            || previousPhase != WorkerTravelPhase.ReturningToFarmhouse)
+            || previousPhase != WorkerTravelPhase.ReturningHome)
             this.nextReturnCandidateIndex.Remove(workerId);
 
         this.ClearActiveJobState(workerId);
         this.navigationManager.StopTravel(worker);
         this.returnTargets.Remove(workerId);
         this.returnReasons[workerId] = reason;
-        this.activePhases[workerId] = WorkerTravelPhase.ReturningToFarmhouse;
+        this.activePhases[workerId] = WorkerTravelPhase.ReturningHome;
         this.retryAfterTicks[workerId] = Game1.ticks + TravelRetryCooldownTicks;
 
-        HashSet<Point> reservedIdleTargets = this.returnTargets
+        WorkerNavigationTarget[] reservedIdleTargets = this.returnTargets
             .Where(pair => !string.Equals(pair.Key, workerId, StringComparison.OrdinalIgnoreCase))
-            .Select(pair => pair.Value.Tile)
-            .ToHashSet();
+            .Select(pair => pair.Value).ToArray();
         IReadOnlyList<WorkerNavigationTarget> candidates = this.workerShellManager.GetWorkerReturnTargets(worker, reservedIdleTargets);
         HashSet<Point> allowedLandingTiles = candidates.Select(candidate => candidate.Tile).ToHashSet();
         int startIndex = candidates.Count > 0 ? this.nextReturnCandidateIndex.GetValueOrDefault(workerId) % candidates.Count : 0;
@@ -932,7 +957,7 @@ internal sealed class WorkerBehaviorManager
             this.snapshots[workerId] = new WorkerRuntimeSnapshot(
                 this.workerShellManager.GetAssignedTask(workerId),
                 "Traveling",
-                "Returning home",
+                WorkerText.Get("message.returning-home", "Returning home"),
                 0,
                 resolvedTarget.Tile);
             this.LogState(workerId, worker, $"returning home to {resolvedTarget.LocationName} tile {resolvedTarget.Tile}");
@@ -959,7 +984,7 @@ internal sealed class WorkerBehaviorManager
         this.homeRoutePlanners[workerId] = planner;
         this.activePhases[workerId] = WorkerTravelPhase.CheckingHomeRoute;
         this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-            "Checking", "Checking clear paths to exits", 0, null);
+            "Checking", WorkerText.Get("message.checking-clear-paths-to-exits", "Checking clear paths to exits"), 0, null);
         this.LogState(workerId, worker, "checking for reachable exits and small debris that can be cleared");
     }
 
@@ -979,6 +1004,16 @@ internal sealed class WorkerBehaviorManager
             && location.objects.TryGetValue(clearance.ObstacleTile.ToVector2(), out StardewValley.Object? item)
             && this.navigationManager.IsSmallRouteObstacle(worker, clearance.ObstacleTile))
         {
+            WorkerStaminaAction exitAction = item.IsWeeds() ? WorkerStaminaAction.Free
+                : item.IsTwig() ? WorkerStaminaAction.Axe : WorkerStaminaAction.Pickaxe;
+            if (this.restingWorkers.Contains(workerId)
+                && !this.workerShellManager.TryUseWorkerStamina(workerId, exitAction, spend: false))
+            {
+                this.homeRoutePlanners.Remove(workerId);
+                this.TryEmergencyReturnHome(worker, workerId, ReturnHomeReason.Rest,
+                    "exhausted worker cannot clear the only exit route");
+                return;
+            }
             WorkerNavigationTarget approach = new(location.NameOrUniqueName, clearance.ApproachTile, TestWorkerDefinition.FacingDirection);
             if (this.navigationManager.TryStartTravel(worker, approach, "walk to clear route to exit", out _))
             {
@@ -997,7 +1032,7 @@ internal sealed class WorkerBehaviorManager
                 };
                 this.homeRoutePlanners.Remove(workerId);
                 this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-                    "Clearing", "Clearing small debris from the exit route", 0, clearance.ObstacleTile);
+                    "Clearing", WorkerText.Get("message.clearing-small-debris-from-the-exit-route", "Clearing small debris from the exit route"), 0, clearance.ObstacleTile);
                 this.monitor.Log($"{worker.displayName} will clear small route debris at {clearance.ObstacleTile} from {clearance.ApproachTile} to reach an exit in {location.NameOrUniqueName}.", LogLevel.Info);
                 return;
             }
@@ -1032,20 +1067,19 @@ internal sealed class WorkerBehaviorManager
 
     private void DeferEmergencyReturnCheck(NPC worker, string workerId, string reason)
     {
-        this.activePhases[workerId] = WorkerTravelPhase.ReturningToFarmhouse;
+        this.activePhases[workerId] = WorkerTravelPhase.ReturningHome;
         this.returnTargets.Remove(workerId);
         this.retryAfterTicks[workerId] = Game1.ticks + TravelRetryCooldownTicks;
         this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-            "Checking", "Retrying visible return before emergency placement", 0, null);
+            "Checking", WorkerText.Get("message.retrying-visible-return-before-emergency-placement", "Retrying visible return before emergency placement"), 0, null);
         this.LogState(workerId, worker, reason);
     }
 
     private void TryEmergencyReturnHome(NPC worker, string workerId, ReturnHomeReason reason, string trigger)
     {
-        HashSet<Point> reserved = this.returnTargets
+        WorkerNavigationTarget[] reserved = this.returnTargets
             .Where(pair => !string.Equals(pair.Key, workerId, StringComparison.OrdinalIgnoreCase))
-            .Select(pair => pair.Value.Tile)
-            .ToHashSet();
+            .Select(pair => pair.Value).ToArray();
         IReadOnlyList<WorkerNavigationTarget> safeTargets = this.workerShellManager.GetWorkerReturnTargets(worker, reserved);
         bool safeLandingAvailable = safeTargets.Count > 0;
         if (WorkerReturnFallbackPolicy.MayUseEmergencyWarp(
@@ -1059,11 +1093,11 @@ internal sealed class WorkerBehaviorManager
                 Game1.warpCharacter(worker, homeTarget.LocationName, homeTarget.Tile);
                 this.returnTargets[workerId] = homeTarget;
                 this.returnReasons[workerId] = reason;
-                this.activePhases[workerId] = WorkerTravelPhase.ReturningToFarmhouse;
+                this.activePhases[workerId] = WorkerTravelPhase.ReturningHome;
                 this.retryAfterTicks.Remove(workerId);
                 this.homeRoutePlanners.Remove(workerId);
                 this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-                    "Traveling", "Emergency return home", 0, homeTarget.Tile);
+                    "Traveling", WorkerText.Get("message.emergency-return-home", "Emergency return home"), 0, homeTarget.Tile);
                 this.navigationManager.ApplyIdlePose(worker);
                 this.monitor.Log($"{worker.displayName} used the last-resort home warp after no walkable exit route remained ({trigger}); safe FarmHouse landing={homeTarget.Tile}.", LogLevel.Warn);
                 return;
@@ -1083,7 +1117,7 @@ internal sealed class WorkerBehaviorManager
         this.retryAfterTicks.Remove(workerId);
         this.homeRoutePlanners.Remove(workerId);
         this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-            "Blocked", "No safe way home; waiting for a new order", 0, null);
+            "Blocked", WorkerText.Get("message.no-safe-way-home-waiting-for-a", "No safe way home; waiting for a new order"), 0, null);
         this.LogState(workerId, worker, $"emergency home placement unavailable; blocked ({trigger})");
     }
 
@@ -1191,22 +1225,29 @@ internal sealed class WorkerBehaviorManager
                 return;
         }
 
-        if (assignment is WorkerTaskKind.HarvestCrops or WorkerTaskKind.TendCrops)
+        if (!this.CanRetryTravel(workerId)) return;
+        if (assignment is WorkerTaskKind.HarvestCrops or WorkerTaskKind.TendCrops
+            && (!this.cropSearches.TryGetValue(workerId, out CropSearchState? currentSearch)
+                || currentSearch.Action != WorkerTaskKind.WaterCrops))
         {
-            if (this.TryFindCropTarget(worker, workerId, farm, assignment, WorkerTaskKind.HarvestCrops, out Point harvestTarget))
+            if (this.TryFindCropTarget(worker, workerId, farm, assignment, WorkerTaskKind.HarvestCrops, out Point harvestTarget, out bool pending))
             {
                 this.StartJobTravel(worker, workerId, harvestTarget, WorkerTaskKind.HarvestCrops, "travel to harvest target");
                 return;
             }
 
+            if (pending) return;
             this.LogHarvestReadinessSamples(farm);
         }
 
-        if (assignment is WorkerTaskKind.WaterCrops or WorkerTaskKind.TendCrops
-            && this.TryFindCropTarget(worker, workerId, farm, assignment, WorkerTaskKind.WaterCrops, out Point waterTarget))
+        if (assignment is WorkerTaskKind.WaterCrops or WorkerTaskKind.TendCrops)
         {
-            this.StartJobTravel(worker, workerId, waterTarget, WorkerTaskKind.WaterCrops, "travel to watering target");
-            return;
+            if (this.TryFindCropTarget(worker, workerId, farm, assignment, WorkerTaskKind.WaterCrops, out Point waterTarget, out bool pending))
+            {
+                this.StartJobTravel(worker, workerId, waterTarget, WorkerTaskKind.WaterCrops, "travel to watering target");
+                return;
+            }
+            if (pending) return;
         }
 
         this.BeginReturnHome(worker, workerId, ReturnHomeReason.WorkComplete);
@@ -1290,7 +1331,7 @@ internal sealed class WorkerBehaviorManager
                 || !WorkerDungeonTravelManager.IsMatchingActiveFloor(area, location))
             {
                 this.snapshots[workerId] = new(assignment, "Waiting",
-                    $"Waiting by {WorkerMiningPolicy.GetLabel(area)} entrance; follow the host onto an active floor", 0, null);
+                    WorkerText.Get("message.waiting-by-entrance-follow-the-host-onto", "Waiting by {{area}} entrance; follow the host onto an active floor", ("area", WorkerMiningPolicy.GetLabel(area))), 0, null);
                 return true;
             }
         }
@@ -1312,14 +1353,14 @@ internal sealed class WorkerBehaviorManager
         this.navigationManager.StopTravel(worker);
         this.ClearActiveJobState(workerId);
         string message = area == WorkerMiningPolicy.Volcano
-            ? "Volcano uses fixed exits, gates and lava crossings; waiting for the host to advance"
+            ? WorkerText.Get("message.volcano-uses-fixed-exits-gates-and-lava", "Volcano uses fixed exits, gates and lava crossings; waiting for the host to advance")
             : location is MineShaft mine
                 ? mine.mustKillAllMonstersToAdvance() && !WorkerMiningAreaCatalog.HasMineExit(mine)
-                    ? "Monsters must be defeated before vanilla opens an exit; waiting for the host"
+                    ? WorkerText.Get("message.monsters-must-be-defeated-before-vanilla-opens", "Monsters must be defeated before vanilla opens an exit; waiting for the host")
                     : !mine.shouldCreateLadderOnThisLevel()
-                        ? "This mine floor has no deeper ladder; waiting for the host"
-                        : "Ladder or shaft is available; waiting for the host to descend"
-                : "This area has no mine ladders";
+                        ? WorkerText.Get("message.this-mine-floor-has-no-deeper-ladder", "This mine floor has no deeper ladder; waiting for the host")
+                        : WorkerText.Get("message.ladder-or-shaft-is-available-waiting-for", "Ladder or shaft is available; waiting for the host to descend")
+                : WorkerText.Get("message.this-area-has-no-mine-ladders", "This area has no mine ladders");
         if (assignment == WorkerTaskKind.MineOreGems && !WorkerMiningPolicy.IsDungeon(area))
         {
             this.BeginReturnHome(worker, workerId, ReturnHomeReason.WorkComplete);
@@ -1340,7 +1381,7 @@ internal sealed class WorkerBehaviorManager
         this.ClearActiveJobState(workerId);
         this.navigationManager.StopTravel(worker);
         this.retryAfterTicks[workerId] = Game1.ticks + 300;
-        this.snapshots[workerId] = new(assignment, "Waiting", "No reachable rocks remain; waiting for the host or a clear route", 0, null);
+        this.snapshots[workerId] = new(assignment, "Waiting", WorkerText.Get("message.no-reachable-rocks-remain-waiting-for-the", "No reachable rocks remain; waiting for the host or a clear route"), 0, null);
     }
 
     private void UpdateForagerWork(NPC worker, string workerId, WorkerTaskKind assignment)
@@ -1380,7 +1421,7 @@ internal sealed class WorkerBehaviorManager
         GameLocation? location = mining ? this.miningLocations.GetValueOrDefault(workerId) : Game1.getLocationFromName(locationName);
         if (!mining && WorkerSveIntegration.IsKnownArea(locationName) && !WorkerSveIntegration.IsAvailable(locationName))
         {
-            this.snapshots[workerId] = new(assignment, "Unavailable", "This area requires SVE and its map to be available", 0, null);
+            this.snapshots[workerId] = new(assignment, "Unavailable", WorkerText.Get("message.this-area-requires-sve-and-its-map", "This area requires SVE and its map to be available"), 0, null);
             return;
         }
         if (location is null || (!mining && !WorkerForageAreaCatalog.IsValidLocation(locationName)))
@@ -1432,7 +1473,7 @@ internal sealed class WorkerBehaviorManager
                 this.foragerSearches.Remove(workerId);
                 if (this.HasFallingTree(location, assignment))
                 {
-                    this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Working", "Waiting for a felled tree to settle", 0, null);
+                    this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Working", WorkerText.Get("message.waiting-for-a-felled-tree-to-settle", "Waiting for a felled tree to settle"), 0, null);
                     return;
                 }
 
@@ -1524,7 +1565,7 @@ internal sealed class WorkerBehaviorManager
             this.activePhases[workerId] = WorkerTravelPhase.TravellingToFarmTarget;
             this.retryAfterTicks.Remove(workerId);
             this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Traveling",
-                $"Walking to {WorkerForageAreaCatalog.GetDisplayName(locationName)} {target.ResourceTile}", 0, target.ResourceTile);
+                WorkerText.Get("message.walking-to", "Walking to {{locationName}} {{resourceTile}}", ("locationName", WorkerForageAreaCatalog.GetDisplayName(locationName)), ("resourceTile", target.ResourceTile)), 0, target.ResourceTile);
             this.LogState(workerId, worker, $"selected {assignment} target {locationName} {target.ResourceTile} via {target.ApproachTile}");
             return;
         }
@@ -1538,7 +1579,7 @@ internal sealed class WorkerBehaviorManager
 
         search.NextIndex = nextIndex;
         this.retryAfterTicks[workerId] = Game1.ticks + ForagerSearchRetryTicks;
-        this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Blocked", "No reachable target found; retrying", 0, null);
+        this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Blocked", WorkerText.Get("message.no-reachable-target-found-retrying", "No reachable target found; retrying"), 0, null);
     }
 
     private bool TryStartObstaclePlan(NPC worker, string workerId, WorkerTaskKind assignment, ForagerSearchState search)
@@ -1560,7 +1601,7 @@ internal sealed class WorkerBehaviorManager
             return false;
 
         this.retryAfterTicks.Remove(workerId);
-        this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Checking", "Checking blocked routes", 0, null);
+        this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Checking", WorkerText.Get("message.checking-blocked-routes", "Checking blocked routes"), 0, null);
         return true;
     }
 
@@ -1594,7 +1635,7 @@ internal sealed class WorkerBehaviorManager
                         item.MinutesUntilReady, damagePerToolAction: 1, hardLimit: MaxDebrisToolActions),
                     IsAssignedDebrisJob = this.IsEligibleAssignedObject(workerId, assignment, clearance.ObstacleTile, item),
                 };
-                this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Clearing", "Clearing small route debris", 0, clearance.ObstacleTile);
+                this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Clearing", WorkerText.Get("message.clearing-small-route-debris", "Clearing small route debris"), 0, clearance.ObstacleTile);
                 this.monitor.Log($"{worker.displayName} will clear small route debris at {clearance.ObstacleTile} from {clearance.ApproachTile} in {search.TargetLocation.NameOrUniqueName}.", LogLevel.Info);
                 return;
             }
@@ -1644,7 +1685,7 @@ internal sealed class WorkerBehaviorManager
                 this.activePhases[workerId] = WorkerTravelPhase.TravellingToFarmTarget;
                 this.retryAfterTicks.Remove(workerId);
                 this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Traveling",
-                    $"Walking to {WorkerForageAreaCatalog.GetDisplayName(currentCandidate.LocationName)} {currentCandidate.ResourceTile}",
+                    WorkerText.Get("message.walking-to", "Walking to {{locationName}} {{resourceTile}}", ("locationName", WorkerForageAreaCatalog.GetDisplayName(currentCandidate.LocationName)), ("resourceTile", currentCandidate.ResourceTile)),
                     0, currentCandidate.ResourceTile);
                 this.LogState(workerId, worker,
                     $"fallback planner recovered reachable {assignment} target {currentCandidate.LocationName} "
@@ -1870,7 +1911,7 @@ internal sealed class WorkerBehaviorManager
                 item.IsBreakableStone() ? WorkerExperienceAction.ClearStone
                 : item.IsTwig() ? WorkerExperienceAction.ClearTwig : WorkerExperienceAction.ClearWeeds);
             this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, "Working",
-                $"{(WorkerMiningPolicy.IsMiningTask(assignment) ? "Mined rock" : "Cleared debris")} at {clear.ObstacleTile}", 0, clear.ObstacleTile);
+                WorkerText.Get("message.at", "{{debris}} at {{obstacleTile}}", ("debris", (WorkerMiningPolicy.IsMiningTask(assignment) ? WorkerText.Get("message.mined-rock", "Mined rock") : WorkerText.Get("message.cleared-debris", "Cleared debris"))), ("obstacleTile", clear.ObstacleTile)), 0, clear.ObstacleTile);
         }
         this.activeObstacleClears.Remove(workerId);
         this.foragerSearches.Remove(workerId);
@@ -1904,7 +1945,7 @@ internal sealed class WorkerBehaviorManager
         this.activePhases[workerId] = WorkerTravelPhase.None;
         this.retryAfterTicks[workerId] = Game1.ticks + TravelRetryCooldownTicks;
         this.snapshots[workerId] = new WorkerRuntimeSnapshot(this.workerShellManager.GetAssignedTask(workerId),
-            "Checking", "Rechecking work routes after blocked debris", 0, clear.ObstacleTile);
+            "Checking", WorkerText.Get("message.rechecking-work-routes-after-blocked-debris", "Rechecking work routes after blocked debris"), 0, clear.ObstacleTile);
     }
 
     private static bool IsAssignedObjectJob(WorkerTaskKind assignment)
@@ -1936,7 +1977,7 @@ internal sealed class WorkerBehaviorManager
         if (this.beachBridgeWarningDay != Game1.Date.TotalDays)
         {
             this.beachBridgeWarningDay = Game1.Date.TotalDays;
-            Game1.addHUDMessage(new HUDMessage("Repair the Beach bridge (300 wood) to reach this forage.", 5000f) { whatType = HUDMessage.error_type });
+            Game1.addHUDMessage(new HUDMessage(WorkerText.Get("message.repair-the-beach-bridge-300-wood-to", "Repair the Beach bridge (300 wood) to reach this forage."), 5000f) { whatType = HUDMessage.error_type });
         }
         return true;
     }
@@ -2086,7 +2127,7 @@ internal sealed class WorkerBehaviorManager
                 IsAssignedDebrisJob = true,
             };
             this.snapshots[workerId] = new WorkerRuntimeSnapshot(assignment, WorkerMiningPolicy.IsMiningTask(assignment) ? "Mining" : "Clearing",
-                $"{(WorkerMiningPolicy.IsMiningTask(assignment) ? this.miningModes.GetValueOrDefault(workerId) == WorkerMiningWorkMode.FindLadder ? "Breaking stone to find a ladder" : "Mining rocks" : "Clearing debris")} in {WorkerForageAreaCatalog.GetDisplayName(location.NameOrUniqueName)}", 0, target.ResourceTile);
+                WorkerText.Get("message.in", "{{debris}} in {{nameOrUniqueName}}", ("debris", (WorkerMiningPolicy.IsMiningTask(assignment) ? this.miningModes.GetValueOrDefault(workerId) == WorkerMiningWorkMode.FindLadder ? WorkerText.Get("message.breaking-stone-to-find-a-ladder", "Breaking stone to find a ladder") : WorkerText.Get("message.mining-rocks", "Mining rocks") : WorkerText.Get("message.clearing-debris", "Clearing debris"))), ("nameOrUniqueName", WorkerForageAreaCatalog.GetDisplayName(location.NameOrUniqueName))), 0, target.ResourceTile);
             this.monitor.Log($"{worker.displayName} started clearing assigned debris at {location.NameOrUniqueName} {target.ResourceTile} from {target.ApproachTile}.", LogLevel.Info);
             return;
         }
@@ -2142,7 +2183,7 @@ internal sealed class WorkerBehaviorManager
 
         if (target.Kind == ForagerTargetKind.LooseGem)
         {
-            this.snapshots[workerId] = new(assignment, "Gathering", "Picking up a loose mineral", 0, target.ResourceTile);
+            this.snapshots[workerId] = new(assignment, "Gathering", WorkerText.Get("message.picking-up-a-loose-mineral", "Picking up a loose mineral"), 0, target.ResourceTile);
             this.StartWorkMotion(worker, workerId, WorkerWorkAnimationKind.Gather, target.ResourceTile, () =>
             {
                 if (worker.currentLocation == location && worker.TilePoint == target.ApproachTile
@@ -2182,7 +2223,7 @@ internal sealed class WorkerBehaviorManager
         this.snapshots[workerId] = new WorkerRuntimeSnapshot(
             assignment,
             "Working",
-            $"Chopping at {target.ResourceTile}",
+            WorkerText.Get("message.chopping-at", "Chopping at {{resourceTile}}", ("resourceTile", target.ResourceTile)),
             0,
             target.ResourceTile);
         this.monitor.Log(
@@ -2229,7 +2270,7 @@ internal sealed class WorkerBehaviorManager
         Axe axe = new() { UpgradeLevel = 4, lastUser = Game1.MasterPlayer };
         bool finished = WithoutFarmerExperience(() => action.Target.Kind == ForagerTargetKind.HardwoodClump
             ? this.SwingAtHardwoodClump(location, action.Target, axe)
-            : this.SwingAtTree(location, action.Target, action.Assignment, axe));
+            : this.SwingAtTree(worker, location, action.Target, action.Assignment, axe));
 
         this.monitor.Log(
             $"{worker.displayName} performed {action.Assignment} swing {action.SwingCount} at {action.Target.LocationName} {action.Target.ResourceTile}; finished={finished}.",
@@ -2271,7 +2312,7 @@ internal sealed class WorkerBehaviorManager
         return false;
     }
 
-    private bool SwingAtTree(GameLocation location, ForagerTarget target, WorkerTaskKind assignment, Axe axe)
+    private bool SwingAtTree(NPC worker, GameLocation location, ForagerTarget target, WorkerTaskKind assignment, Axe axe)
     {
         if (!location.terrainFeatures.TryGetValue(target.ResourceTile.ToVector2(), out TerrainFeature? feature) || feature is not Tree tree)
             return true;
@@ -2285,7 +2326,12 @@ internal sealed class WorkerBehaviorManager
         }
 
         axe.swingTicker++;
-        if (tree.performToolAction(axe, 0, target.ResourceTile.ToVector2()))
+        bool removed;
+        // Native tree hits anchor cosmetic chips to tool.lastUser (the host).
+        // Correct only that visual while retaining vanilla ownership/drop handling.
+        using (WorkerChopEffectScope.Begin(target.ResourceTile, worker.StandingPixel.ToVector2()))
+            removed = tree.performToolAction(axe, 0, target.ResourceTile.ToVector2());
+        if (removed)
         {
             location.terrainFeatures.Remove(target.ResourceTile.ToVector2());
             return true;
@@ -2335,7 +2381,7 @@ internal sealed class WorkerBehaviorManager
         this.snapshots[workerId] = new WorkerRuntimeSnapshot(
             assignment,
             "Working",
-            $"Finished {WorkerTaskPolicy.GetTaskLabel(assignment).ToLowerInvariant()}",
+            WorkerText.Get("message.finished", "Finished {{task}}", ("task", WorkerTaskPolicy.GetTaskLabel(assignment).ToLowerInvariant())),
             0,
             target.ResourceTile);
     }
@@ -2467,57 +2513,50 @@ internal sealed class WorkerBehaviorManager
         return true;
     }
 
-    private bool TryFindCropTarget(NPC worker, string workerId, Farm farm, WorkerTaskKind assignment, WorkerTaskKind desiredAction, out Point target)
+    private bool IsCropStandingTileReserved(string workerId, Point tile)
+        => this.cropStandingTiles.Any(pair => pair.Key != workerId && pair.Value == tile && this.activeTargets.ContainsKey(pair.Key));
+
+    private bool TryFindCropTarget(NPC worker, string workerId, Farm farm, WorkerTaskKind assignment,
+        WorkerTaskKind desiredAction, out Point target, out bool pending)
     {
         target = Point.Zero;
-        int shortestRoute = int.MaxValue;
-        bool foundTarget = false;
-        Point fallbackTarget = Point.Zero;
-        int shortestFallbackDistance = int.MaxValue;
-        foreach (KeyValuePair<Vector2, TerrainFeature> pair in farm.terrainFeatures.Pairs.OrderBy(p => p.Key.X + p.Key.Y))
+        pending = false;
+        bool Eligible(Point tile) => this.IsEligibleCropTarget(workerId, farm, tile, assignment, desiredAction)
+            && !(this.failedCropTargets.TryGetValue(workerId, out Dictionary<Point, int>? failed)
+                && failed.TryGetValue(tile, out int retryAt) && Game1.ticks < retryAt);
+
+        if (!this.cropSearches.TryGetValue(workerId, out CropSearchState? state)
+            || state.Farm != farm || state.Origin != worker.TilePoint || worker.currentLocation != farm
+            || state.Assignment != assignment || state.Action != desiredAction)
         {
-            Point candidate = pair.Key.ToPoint();
-            if (this.failedCropTargets.TryGetValue(workerId, out Dictionary<Point, int>? failed)
-                && failed.TryGetValue(candidate, out int retryAt) && Game1.ticks < retryAt)
-                continue;
-            if (!this.IsEligibleCropTarget(workerId, farm, candidate, assignment, desiredAction))
-                continue;
-
-            int fallbackDistance = Math.Abs(worker.TilePoint.X - candidate.X) + Math.Abs(worker.TilePoint.Y - candidate.Y);
-            if (fallbackDistance < shortestFallbackDistance)
+            this.cropSearches.Remove(workerId);
+            HashSet<Point> crops = farm.terrainFeatures.Pairs.Select(pair => pair.Key.ToPoint()).Where(Eligible).ToHashSet();
+            if (crops.Count == 0) return false;
+            if (worker.currentLocation != farm)
             {
-                shortestFallbackDistance = fallbackDistance;
-                fallbackTarget = candidate;
+                // Cross-location travel still follows the existing farmhouse exit/warp rules.
+                target = crops.OrderBy(tile => Math.Abs(worker.TilePoint.X - tile.X) + Math.Abs(worker.TilePoint.Y - tile.Y)).First();
+                return true;
             }
-
-            if (worker.currentLocation != farm
-                || !this.navigationManager.TryGetLocalRouteLength(worker, candidate, out int routeLength))
-                continue;
-
-            if (routeLength >= shortestRoute)
-                continue;
-
-            shortestRoute = routeLength;
-            target = candidate;
-            foundTarget = true;
+            WorkerCropRouteSearch search = new(worker.TilePoint,
+                point => this.navigationManager.IsWalkableWorkTile(farm, worker, point),
+                point => !this.IsCropStandingTileReserved(workerId, point)
+                    && WorkerCropApproachPolicy.GetApproaches(point).Any(crop => crops.Contains(crop) && Eligible(crop)));
+            state = new(farm, worker.TilePoint, assignment, desiredAction, search, crops);
+            this.cropSearches[workerId] = state;
         }
-
-        if (foundTarget)
-            return true;
-
-        if (shortestFallbackDistance < int.MaxValue)
+        WorkerCropSearchResult result = state.Search.Advance(this.cropSearchBudget);
+        if (result == WorkerCropSearchResult.Searching)
         {
-            target = fallbackTarget;
-            if (!this.lastCropFallbackTargets.TryGetValue(workerId, out Point previous) || previous != target)
-            {
-                this.lastCropFallbackTargets[workerId] = target;
-                this.monitor.Log($"No local route length available for {desiredAction} from {worker.currentLocation?.NameOrUniqueName}; "
-                    + $"trying crop {target} through an existing warp.", LogLevel.Trace);
-            }
-            return true;
+            pending = true;
+            this.snapshots[workerId] = new(assignment, "Planning", WorkerText.Get("message.finding-the-next-crop", "Finding the next crop"), 0, null);
+            return false;
         }
-
-        return false;
+        this.cropSearches.Remove(workerId);
+        if (result != WorkerCropSearchResult.Found) return false;
+        target = WorkerCropApproachPolicy.GetApproaches(state.Search.Goal).First(crop => state.Crops.Contains(crop) && Eligible(crop));
+        this.preparedCropRoutes[workerId] = (state.Search.Goal, state.Search.Route!);
+        return true;
     }
 
     private bool IsEligibleCropTarget(string workerId, Farm farm, Point tile, WorkerTaskKind assignment, WorkerTaskKind desiredAction)
@@ -2542,39 +2581,38 @@ internal sealed class WorkerBehaviorManager
         this.activeTargets[workerId] = target;
         this.activePhases[workerId] = WorkerTravelPhase.TravellingToFarmTarget;
         this.retryAfterTicks[workerId] = Game1.ticks + TravelRetryCooldownTicks;
-        this.snapshots[workerId] = new WorkerRuntimeSnapshot(task, "Traveling", $"Walking to crop at {target}", 0, target);
+        this.snapshots[workerId] = new WorkerRuntimeSnapshot(task, "Traveling", WorkerText.Get("message.walking-to-crop-at", "Walking to crop at {{target}}", ("target", target)), 0, target);
         this.LogState(workerId, worker, $"selected {task} target tile {target}; starting route ({reason})");
         WorkerTaskKind assignment = this.workerShellManager.GetAssignedTask(workerId);
         Farm farm = Game1.getFarm();
-        if (worker.currentLocation == farm && WorkerCropApproachPolicy.IsInWorkRange(worker.TilePoint, target))
+        if (worker.currentLocation == farm && WorkerCropApproachPolicy.IsInWorkRange(worker.TilePoint, target)
+            && !this.IsCropStandingTileReserved(workerId, worker.TilePoint))
         {
+            this.preparedCropRoutes.Remove(workerId);
+            this.cropStandingTiles[workerId] = worker.TilePoint;
             this.retryAfterTicks.Remove(workerId);
             return;
         }
         Point travelTile = target;
+        Stack<Point>? preparedRoute = null;
         if (worker.currentLocation == farm)
         {
-            int shortest = int.MaxValue;
-            foreach (Point approach in WorkerCropApproachPolicy.GetApproaches(target))
+            if (!this.preparedCropRoutes.Remove(workerId, out var prepared))
             {
-                if (!this.navigationManager.TryGetLocalRouteLength(worker, approach, out int length) || length >= shortest)
-                    continue;
-                travelTile = approach;
-                shortest = length;
-            }
-            if (shortest == int.MaxValue)
-            {
-                this.MarkFailedCropTarget(workerId, target);
                 this.activeTargets.Remove(workerId);
-                this.monitor.Log($"{worker.displayName} found no walkable approach to crop {target}; trying another crop.", LogLevel.Info);
                 return;
             }
+            travelTile = prepared.Approach;
+            preparedRoute = prepared.Route;
+            this.cropStandingTiles[workerId] = travelTile;
         }
 
         if (!this.navigationManager.TryStartTravel(worker, new WorkerNavigationTarget("Farm", travelTile, 2), reason,
                 out WorkerNavigationTarget resolvedTarget,
                 landingValidator: point => WorkerCropApproachPolicy.IsNearbyLanding(point, target,
-                    this.IsEligibleCropTarget(workerId, farm, target, assignment, task))))
+                    this.IsEligibleCropTarget(workerId, farm, target, assignment, task))
+                    && !this.IsCropStandingTileReserved(workerId, point),
+                retryBlockedRoute: false, preparedLocalRoute: preparedRoute))
         {
             this.LogState(workerId, worker, $"route start failed for target tile {target}; clearing target and waiting for next update");
             this.MarkFailedCropTarget(workerId, target);
@@ -2583,6 +2621,7 @@ internal sealed class WorkerBehaviorManager
             return;
         }
 
+        this.cropStandingTiles[workerId] = resolvedTarget.Tile;
         this.retryAfterTicks.Remove(workerId);
     }
 

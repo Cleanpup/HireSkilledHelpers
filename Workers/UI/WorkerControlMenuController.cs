@@ -35,6 +35,13 @@ internal sealed class WorkerControlMenuController
             return;
         }
 
+        if (Game1.activeClickableMenu is WorkerScheduleMenu scheduleMenu)
+        {
+            scheduleMenu.RequestClose();
+            this.inputHelper.Suppress(e.Button);
+            return;
+        }
+
         if (Game1.activeClickableMenu is WorkerControlMenu workerControlMenu)
         {
             workerControlMenu.RequestClose();
@@ -72,6 +79,8 @@ internal sealed class WorkerControlMenuController
 
     public void Reset()
     {
+        if (Game1.activeClickableMenu is WorkerScheduleMenu scheduleMenu)
+            scheduleMenu.exitThisMenuNoSound();
         if (Game1.activeClickableMenu is WorkerControlMenu workerControlMenu)
         {
             workerControlMenu.exitThisMenuNoSound();

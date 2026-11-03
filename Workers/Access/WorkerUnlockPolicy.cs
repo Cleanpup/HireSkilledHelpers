@@ -12,7 +12,7 @@ internal static class WorkerUnlockPolicy
 {
     public const string EventId = "Cleanpup.FarmingCapitalist.FarmhandPermit";
     public const int FirstEligibleDay = 7; // WorldDate.TotalDays is zero-based: Spring 8, year 1.
-    public const string LockedMessage = "Farm Crew unlocks after Mayor Lewis's visit, available from Spring 8. The host can skip the visit in the mod settings.";
+    public static string LockedMessage => WorkerText.Get("access.locked", "Farm Crew unlocks after Mayor Lewis's visit, available from Spring 8. The host can skip the visit in the mod settings.");
 
     public static bool IsAvailable(bool worldReady, bool isHost, bool permissionGranted,
         bool bypassEvent, bool hostMirrorUnlocked)

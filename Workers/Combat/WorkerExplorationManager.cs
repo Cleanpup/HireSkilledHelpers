@@ -16,11 +16,11 @@ internal sealed class WorkerExplorationManager
     public WorkerExplorationManager(WorkerShellManager shell, WorkerNavigationManager navigation, IMonitor monitor)
         => (this.shell, this.navigation, this.monitor) = (shell, navigation, monitor);
 
-    public static string? AccessReason(string area) => WorkerExplorationPolicy.UnavailableReason(area,
+    public static string? AccessReason(string area, bool mining = false) => WorkerExplorationPolicy.UnavailableReason(area,
         Game1.stats.DaysPlayed >= 5,
         Game1.MasterPlayer.mailReceived.Contains("ccVault"), Game1.MasterPlayer.hasSkullKey,
         Game1.MasterPlayer.hasOrWillReceiveMail("willyBoatFixed"),
-        Game1.MasterPlayer.hasOrWillReceiveMail("Island_FirstParrot"));
+        Game1.MasterPlayer.hasOrWillReceiveMail("Island_FirstParrot"), mining);
 
     public void Reset()
     {
@@ -55,14 +55,14 @@ internal sealed class WorkerExplorationManager
     }
 
     /// <returns>True when the ordinary home-return lifecycle should take over.</returns>
-    public bool Update(NPC worker, string workerId, out WorkerRuntimeSnapshot snapshot)
+    public bool Update(NPC worker, string workerId, out WorkerRuntimeSnapshot snapshot, bool finishingSchedule = false)
     {
         WorkerTaskKind task = this.shell.GetAssignedTask(workerId);
         bool mining = task == WorkerTaskKind.MiningExpedition;
         string activity = mining ? "Mining" : "Exploring";
         string area = this.shell.GetExplorationArea(workerId);
         string label = WorkerExplorationAreaCatalog.GetLabel(area);
-        snapshot = new(task, "Waiting", $"Preparing: {activity} {label}", 0, null);
+        snapshot = new(task, "Waiting", WorkerText.Get("message.preparing", "Preparing: {{activity}} {{label}}", ("activity", WorkerText.State(activity)), ("label", label)), 0, null);
         if (!Context.IsWorldReady || !Context.IsMainPlayer)
             return false;
         if (!Game1.shouldTimePass() || Game1.activeClickableMenu is not null || Game1.CurrentEvent is not null)
@@ -88,10 +88,11 @@ internal sealed class WorkerExplorationManager
             if (WorkerCombatPolicy.ShouldBeginReturn(Game1.timeOfDay)) return true;
             if (WorkerExplorationPolicy.ObserveClock(progress, Game1.Date.TotalDays, Game1.timeOfDay, accrue: false))
                 this.shell.RecordExplorationProgress(workerId, progress);
-            snapshot = new(task, "Unavailable", reason ?? "The dungeon entrance is unavailable", 0, null);
+            snapshot = new(task, "Unavailable", reason ?? WorkerText.Get("message.the-dungeon-entrance-is-unavailable", "The dungeon entrance is unavailable"), 0, null);
             return false;
         }
 
+        if (finishingSchedule && (!this.stationed.Contains(workerId) || worker.currentLocation != entrance)) return false;
         if (!this.stationed.Contains(workerId) || worker.currentLocation != entrance)
         {
             if (!WorkerTaskPolicy.IsWithinWorkHours(Game1.timeOfDay))
@@ -101,7 +102,7 @@ internal sealed class WorkerExplorationManager
             this.retryAfter[workerId] = Game1.ticks + 120;
             if (!this.TryChooseEntranceTile(entrance, worker, area, out Point tile))
             {
-                snapshot = new(task, "Waiting", "No clear tile at the dungeon entrance", 0, null);
+                snapshot = new(task, "Waiting", WorkerText.Get("message.no-clear-tile-at-the-dungeon-entrance", "No clear tile at the dungeon entrance"), 0, null);
                 return false;
             }
             this.navigation.StopWorker(worker);
@@ -150,7 +151,7 @@ internal sealed class WorkerExplorationManager
             return true;
         }
         snapshot = new(task, activity,
-            $"{activity} {label}: {Math.Min(progress.Minutes, 60)}/60 minutes", progress.CompletedRuns, null);
+            WorkerText.Get("message.60-minutes-2fe3b5", "{{activity}} {{label}}: {{minutes}}/60 minutes", ("activity", WorkerText.State(activity)), ("label", label), ("minutes", Math.Min(progress.Minutes, 60))), progress.CompletedRuns, null);
         return false;
     }
 

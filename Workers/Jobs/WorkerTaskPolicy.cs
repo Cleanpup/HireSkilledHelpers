@@ -113,29 +113,29 @@ internal static class WorkerTaskPolicy
     public static string GetProfessionLabel(WorkerProfession profession)
         => profession switch
         {
-            WorkerProfession.Forager => "Forager",
-            WorkerProfession.CombatWorker => "Fighter",
-            WorkerProfession.Miner => "Miner",
-            WorkerProfession.Fisher => "Fisher",
-            _ => "Farmer",
+            WorkerProfession.Forager => WorkerText.Get("label.forager", "Forager"),
+            WorkerProfession.CombatWorker => WorkerText.Get("label.fighter", "Fighter"),
+            WorkerProfession.Miner => WorkerText.Get("label.miner", "Miner"),
+            WorkerProfession.Fisher => WorkerText.Get("label.fisher", "Fisher"),
+            _ => WorkerText.Get("label.farmer", "Farmer"),
         };
 
     public static string GetTaskLabel(WorkerTaskKind task, string idleLabel = "Idle") => task switch
     {
-        WorkerTaskKind.WaterCrops => "Water crops",
-        WorkerTaskKind.HarvestCrops => "Harvest crops",
-        WorkerTaskKind.TendCrops => "Tend crops",
-        WorkerTaskKind.CollectForage => "Collect forage",
-        WorkerTaskKind.ChopTrees => "Cut down trees",
-        WorkerTaskKind.ChopHardwood => "Cut hardwood",
-        WorkerTaskKind.ClearDebris => "Clear debris",
-        WorkerTaskKind.SlayMonsters => "Slay monsters",
-        WorkerTaskKind.ExploreArea => "Explore Area",
-        WorkerTaskKind.MiningExpedition => "Independent mining",
-        WorkerTaskKind.MineRocks => "Mine any stone",
-        WorkerTaskKind.MineOreGems => "Mine ores/gems",
-        WorkerTaskKind.FindLadder => "Find ladder",
-        WorkerTaskKind.Fish => "Fish",
-        _ => idleLabel,
+        WorkerTaskKind.WaterCrops => WorkerText.Get("label.water-crops", "Water crops"),
+        WorkerTaskKind.HarvestCrops => WorkerText.Get("label.harvest-crops", "Harvest crops"),
+        WorkerTaskKind.TendCrops => WorkerText.Get("label.tend-crops", "Tend crops"),
+        WorkerTaskKind.CollectForage => WorkerText.Get("label.collect-forage", "Collect forage"),
+        WorkerTaskKind.ChopTrees => WorkerText.Get("label.cut-down-trees", "Cut down trees"),
+        WorkerTaskKind.ChopHardwood => WorkerText.Get("label.cut-hardwood", "Cut hardwood"),
+        WorkerTaskKind.ClearDebris => WorkerText.Get("label.clear-debris", "Clear debris"),
+        WorkerTaskKind.SlayMonsters => WorkerText.Get("label.slay-monsters", "Slay monsters"),
+        WorkerTaskKind.ExploreArea => WorkerText.Get("label.explore-area", "Explore Area"),
+        WorkerTaskKind.MiningExpedition => WorkerText.Get("label.independent-mining", "Independent mining"),
+        WorkerTaskKind.MineRocks => WorkerText.Get("label.mine-any-stone", "Mine any stone"),
+        WorkerTaskKind.MineOreGems => WorkerText.Get("label.mine-ores-gems", "Mine ores/gems"),
+        WorkerTaskKind.FindLadder => WorkerText.Get("label.find-ladder", "Find ladder"),
+        WorkerTaskKind.Fish => WorkerText.Get("label.fish", "Fish"),
+        _ => idleLabel == "Idle" ? WorkerText.Get("label.idle", "Idle") : idleLabel,
     };
 }

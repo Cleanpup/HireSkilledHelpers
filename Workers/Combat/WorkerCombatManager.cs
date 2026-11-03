@@ -9,7 +9,7 @@ using StardewValley.Monsters;
 namespace HireSkilledHelpers.Workers;
 
 /// <summary>Host-owned monster work. Never passes a farmer to the damage or kill path.</summary>
-internal sealed class WorkerCombatManager
+internal sealed partial class WorkerCombatManager
 {
     private const string HealthDataKey = "Cleanpup.FarmingCapitalist/CombatHealth";
     private const string MaxHealthDataKey = "Cleanpup.FarmingCapitalist/CombatMaxHealth";
@@ -21,6 +21,7 @@ internal sealed class WorkerCombatManager
         public readonly Dictionary<Monster, int> FailedTargets = new();
         public GameLocation? LastLocation;
         public int Health;
+        public int HealthDay = -1;
         public int MaxHealth;
         public int NextAttackTick;
         public Monster? SwingTarget;
@@ -56,7 +57,7 @@ internal sealed class WorkerCombatManager
 
     public void RegisterAnimations(HarmonyLib.Harmony harmony) => this.animations.Register(harmony);
 
-    public void UpdateClientAnimations() => this.animations.UpdateClients();
+    public void UpdateClientAnimations(IReadOnlySet<NPC> present) => this.animations.UpdateClients(present);
 
     public void Reset()
     {
@@ -68,32 +69,6 @@ internal sealed class WorkerCombatManager
         }
         this.states.Clear();
         this.lastAggroTick.Clear();
-    }
-
-    public bool TryGetHealth(string workerId, out int health, out int maxHealth)
-    {
-        if (this.states.TryGetValue(workerId, out CombatState? state) && state.MaxHealth > 0)
-        {
-            maxHealth = this.shell.GetWorkerMaxHealth(workerId);
-            health = state.MaxHealth != maxHealth && this.shell.TryGetCombatHealthToday(workerId, out int saved, out int savedMax)
-                ? WorkerCombatPolicy.NormalizeHealth(saved, savedMax, maxHealth)
-                : WorkerCombatPolicy.NormalizeHealth(state.Health, state.MaxHealth, maxHealth);
-            return true;
-        }
-        if (this.shell.TryGetWorker(workerId, out NPC? worker) && worker is not null
-            && worker.modData.TryGetValue(HealthDataKey, out string? storedHealth)
-            && worker.modData.TryGetValue(MaxHealthDataKey, out string? storedMaxHealth)
-            && int.TryParse(storedHealth, out health) && int.TryParse(storedMaxHealth, out maxHealth)
-            && maxHealth > 0)
-        {
-            int previousMaximum = maxHealth;
-            maxHealth = this.shell.GetWorkerMaxHealth(workerId);
-            health = WorkerCombatPolicy.NormalizeHealth(health, previousMaximum, maxHealth);
-            return true;
-        }
-        health = 0;
-        maxHealth = 0;
-        return false;
     }
 
     public void DrawHealthBars(SpriteBatch batch)
@@ -143,45 +118,6 @@ internal sealed class WorkerCombatManager
         }
     }
 
-    public void EnsureHealth(NPC worker, string workerId)
-    {
-        if (!Context.IsWorldReady || !Context.IsMainPlayer)
-            return;
-        CombatState state = this.states.TryGetValue(workerId, out CombatState? existing)
-            ? existing : this.states[workerId] = new CombatState();
-        int newMaximum = this.shell.GetWorkerMaxHealth(workerId);
-        if (state.MaxHealth == 0)
-        {
-            if (this.shell.TryGetCombatHealthToday(workerId, out int savedHealth, out int savedMaximum))
-            {
-                state.Health = WorkerCombatPolicy.NormalizeHealth(savedHealth, savedMaximum, newMaximum);
-                state.MaxHealth = newMaximum;
-            }
-            else
-                state.Health = state.MaxHealth = newMaximum;
-        }
-        else if (newMaximum != state.MaxHealth)
-        {
-            state.Health = this.shell.TryGetCombatHealthToday(workerId, out int saved, out int savedMax)
-                ? WorkerCombatPolicy.NormalizeHealth(saved, savedMax, newMaximum)
-                : WorkerCombatPolicy.NormalizeHealth(state.Health, state.MaxHealth, newMaximum);
-            state.MaxHealth = newMaximum;
-        }
-        else
-            state.Health = WorkerCombatPolicy.ClampHealth(state.Health, newMaximum);
-        string healthText = state.Health.ToString();
-        string maxHealthText = state.MaxHealth.ToString();
-        if (!worker.modData.TryGetValue(HealthDataKey, out string? publishedHealth) || publishedHealth != healthText)
-            worker.modData[HealthDataKey] = healthText;
-        if (!worker.modData.TryGetValue(MaxHealthDataKey, out string? publishedMax) || publishedMax != maxHealthText)
-            worker.modData[MaxHealthDataKey] = maxHealthText;
-        this.shell.RecordCombatHealth(workerId, state.Health, state.MaxHealth);
-    }
-
-    public bool IsDefeatedToday(string workerId)
-        => this.shell.WasDefeatedToday(workerId)
-            || this.states.TryGetValue(workerId, out CombatState? state) && state.DefeatedToday;
-
     public void ExitGeneratedFloorForReturn(NPC worker, string area)
         => this.dungeonTravel.ExitGeneratedFloorForReturn(worker, area, () => this.animations.Stop(worker));
 
@@ -206,38 +142,10 @@ internal sealed class WorkerCombatManager
         }
     }
 
-    public bool EnsureHomeByMidnight(NPC worker)
-    {
-        if (!Context.IsWorldReady || !Context.IsMainPlayer || !WorkerCombatPolicy.MustBeHomeNow(Game1.timeOfDay))
-            return false;
-        if (worker.currentLocation?.NameOrUniqueName == TestWorkerDefinition.LocationName)
-            return true;
-        WorkerNavigationTarget? home = this.shell.GetWorkerReturnTargets(worker, new HashSet<Point>()).FirstOrDefault();
-        if (home is null)
-        {
-            this.monitor.Log($"{worker.displayName} could not meet the midnight return deadline: no safe home tile.", LogLevel.Warn);
-            return false;
-        }
-        this.navigation.StopWorker(worker);
-        this.animations.Stop(worker);
-        try
-        {
-            Game1.warpCharacter(worker, home.LocationName, home.Tile);
-            this.navigation.ApplyIdlePose(worker);
-            this.monitor.Log($"{worker.displayName} arrived home at the midnight return deadline.", LogLevel.Info);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            this.monitor.Log($"Could not place {worker.displayName} at home by midnight; will retry: {ex.Message}", LogLevel.Warn);
-            return false;
-        }
-    }
-
     /// <summary>Returns true when combat should hand control to the existing normal home route.</summary>
     public bool Update(NPC worker, string workerId, out WorkerRuntimeSnapshot snapshot)
     {
-        snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Selecting", "Looking for monsters", 0, null);
+        snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Selecting", WorkerText.Get("message.looking-for-monsters", "Looking for monsters"), 0, null);
         if (!Context.IsWorldReady || !Context.IsMainPlayer || !Game1.shouldTimePass())
             return false;
 
@@ -256,7 +164,7 @@ internal sealed class WorkerCombatManager
 
     private bool UpdateCore(NPC worker, string workerId, out WorkerRuntimeSnapshot snapshot)
     {
-        snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Selecting", "Looking for monsters", 0, null);
+        snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Selecting", WorkerText.Get("message.looking-for-monsters", "Looking for monsters"), 0, null);
         this.EnsureHealth(worker, workerId);
         CombatState state = this.states[workerId];
         state.WaitingForBlockedMonsterRoute = false;
@@ -264,7 +172,7 @@ internal sealed class WorkerCombatManager
         {
             if (worker.currentLocation?.NameOrUniqueName != TestWorkerDefinition.LocationName)
                 this.TryPlaceDefeatedAtHome(worker);
-            snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Idle", "Defeated; off duty today", 0, null);
+            snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Idle", WorkerText.Get("message.defeated-off-duty-today", "Defeated; off duty today"), 0, null);
             return false;
         }
 
@@ -279,7 +187,7 @@ internal sealed class WorkerCombatManager
         GameLocation? location = this.ResolveWorkLocation(area, worker);
         if (location is null)
         {
-            snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Waiting", "Area unavailable", 0, null);
+            snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Waiting", WorkerText.Get("message.area-unavailable", "Area unavailable"), 0, null);
             return false;
         }
 
@@ -294,7 +202,7 @@ internal sealed class WorkerCombatManager
                         landing, TestWorkerDefinition.FacingDirection), "combat destination", out _);
             }
             snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Traveling",
-                $"Going to {WorkerCombatAreaCatalog.GetLabel(area)}", 0, null);
+                WorkerText.Get("message.going-to", "Going to {{area}}", ("area", WorkerCombatAreaCatalog.GetLabel(area))), 0, null);
             return false;
         }
 
@@ -313,7 +221,7 @@ internal sealed class WorkerCombatManager
         {
             this.navigation.StopTravel(worker);
             snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Waiting",
-                "Waiting in the cave entrance for the farmer to descend", 0, null);
+                WorkerText.Get("message.waiting-in-the-cave-entrance-for-the", "Waiting in the cave entrance for the farmer to descend"), 0, null);
             return false;
         }
 
@@ -321,8 +229,15 @@ internal sealed class WorkerCombatManager
         this.ApplyMonsterContact(worker, workerId, state, location);
         if (state.DefeatedToday)
         {
-            snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Idle", "Defeated; off duty today", 0, null);
+            snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Idle", WorkerText.Get("message.defeated-off-duty-today", "Defeated; off duty today"), 0, null);
             return false;
+        }
+
+        if (WorkerRestPolicy.IsLowHealth(state.Health, state.MaxHealth))
+        {
+            this.shell.MarkInjuredToday(workerId);
+            this.Stop(workerId);
+            return true;
         }
 
         if (state.SwingTarget is Monster swingTarget)
@@ -346,7 +261,7 @@ internal sealed class WorkerCombatManager
             if (state.SwingElapsed < WorkerCombatSwingPolicy.DurationMilliseconds)
             {
                 snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Fighting",
-                    $"Swinging at {swingTarget.displayName} ({state.Health} HP)", 0, swingTarget.TilePoint);
+                    WorkerText.Get("message.swinging-at-hp", "Swinging at {{displayName}} ({{health}} HP)", ("displayName", swingTarget.displayName), ("health", state.Health)), 0, swingTarget.TilePoint);
                 return false;
             }
             state.SwingTarget = null;
@@ -374,13 +289,13 @@ internal sealed class WorkerCombatManager
                 state.Patrolling = false;
                 state.WaitingForBlockedMonsterRoute = true;
                 snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Searching",
-                    "Waiting for a clear path to a monster", 0, null);
+                    WorkerText.Get("message.waiting-for-a-clear-path-to-a", "Waiting for a clear path to a monster"), 0, null);
                 return false;
             }
             if (state.Patrolling && (worker.controller is not null || this.navigation.HasActiveRoute(workerId)))
             {
                 snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Patrolling",
-                    "Walking the area for monsters", 0, null);
+                    WorkerText.Get("message.walking-the-area-for-monsters", "Walking the area for monsters"), 0, null);
                 return false;
             }
             if (state.Patrolling)
@@ -396,7 +311,7 @@ internal sealed class WorkerCombatManager
             }
             snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters,
                 state.Patrolling ? "Patrolling" : "Searching",
-                state.Patrolling ? "Walking the area for monsters" : "No reachable monster in this area", 0, null);
+                state.Patrolling ? WorkerText.Get("message.walking-the-area-for-monsters", "Walking the area for monsters") : WorkerText.Get("message.no-reachable-monster-in-this-area", "No reachable monster in this area"), 0, null);
             return false;
         }
 
@@ -426,7 +341,7 @@ internal sealed class WorkerCombatManager
                     + $"worker center={workerCenter}, target center={targetCenter}.", LogLevel.Trace);
             }
             snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Fighting",
-                $"Fighting {target.displayName} ({state.Health} HP)", 0, target.TilePoint);
+                WorkerText.Get("message.fighting-hp", "Fighting {{displayName}} ({{health}} HP)", ("displayName", target.displayName), ("health", state.Health)), 0, target.TilePoint);
             return false;
         }
 
@@ -440,14 +355,14 @@ internal sealed class WorkerCombatManager
                 state.Target = null;
                 state.WaitingForBlockedMonsterRoute = true;
                 snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Searching",
-                    "Waiting for a clear path to a monster", 0, null);
+                    WorkerText.Get("message.waiting-for-a-clear-path-to-a", "Waiting for a clear path to a monster"), 0, null);
                 return false;
             }
             else
                 state.FailedTargets.Remove(target);
         }
         snapshot = new WorkerRuntimeSnapshot(WorkerTaskKind.SlayMonsters, "Hunting",
-            $"Approaching {target.displayName} ({state.Health} HP)", 0, target.TilePoint);
+            WorkerText.Get("message.approaching-hp", "Approaching {{displayName}} ({{health}} HP)", ("displayName", target.displayName), ("health", state.Health)), 0, target.TilePoint);
         return false;
     }
 
@@ -684,7 +599,7 @@ internal sealed class WorkerCombatManager
         this.animations.Stop(worker);
         this.monitor.Log($"Defeat details: worker={workerId}, location={location.NameOrUniqueName}, tile={worker.TilePoint}, attacker={contact.displayName}.", LogLevel.Trace);
         this.TryPlaceDefeatedAtHome(worker);
-        string message = $"{worker.displayName} was defeated and is off duty until tomorrow.";
+        string message = WorkerText.Get("message.was-defeated-and-is-off-duty-until", "{{displayName}} was defeated and is off duty until tomorrow.", ("displayName", worker.displayName));
         this.monitor.Log(message, LogLevel.Info);
         Game1.addHUDMessage(new HUDMessage(message, HUDMessage.error_type));
     }
@@ -727,7 +642,7 @@ internal sealed class WorkerCombatManager
 
     private void TryPlaceDefeatedAtHome(NPC worker)
     {
-        WorkerNavigationTarget? home = this.shell.GetWorkerReturnTargets(worker, new HashSet<Point>()).FirstOrDefault();
+        WorkerNavigationTarget? home = this.shell.GetWorkerReturnTargets(worker).FirstOrDefault();
         if (home is null)
         {
             this.monitor.Log($"{worker.displayName} was defeated, but no safe home tile was available.", LogLevel.Warn);

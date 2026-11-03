@@ -43,4 +43,5 @@
     <Compile Include="../Workers/Model/WorkerExplorationProgress.cs" Link="WorkerExplorationProgress.cs" />
     <Compile Include="../Workers/WorkerShellLifecyclePolicy.cs" Link="WorkerShellLifecyclePolicy.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../Workers/Scheduling/WorkerDaySchedule.cs" /></ItemGroup>
 </Project>

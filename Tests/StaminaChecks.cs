@@ -105,6 +105,24 @@ internal static class StaminaChecks
         savedCast.Fishing.CastStarted = false;
         Check(WorkerFishingPolicy.TryBeginCast(savedCast, 2, true, true, true) && savedCast.Stamina.Current == 254,
             "Cancelling an already-started cast must not refund it; next cast spends separately");
-        Console.WriteLine("Worker stamina checks passed.");
+        worker.RestLocationName = "Cabin_1234";
+        worker.RestTileX = 6; worker.RestTileY = 8; worker.LastInjuredDay = 100;
+        var restingReload = JsonSerializer.Deserialize<WorkerRosterEntry>(JsonSerializer.Serialize(worker.Clone()))!;
+        Check(restingReload.RestLocationName == "Cabin_1234" && restingReload.RestTileX == 6
+            && restingReload.RestTileY == 8 && restingReload.LastInjuredDay == 100,
+            "Bunk identity and injured-day lock must survive clone/save/reload");
+        Check(legacy.RestLocationName == "" && legacy.LastInjuredDay == -1,
+            "Legacy workers must start with no bunk and no injury lock");
+        worker.Schedule = new() { Enabled = true, RepeatDaily = true, StartDay = 100,
+            Jobs = new() { new() { Task = WorkerTaskKind.ChopTrees, Area = "Forest", Start = 360, End = 600 } },
+            AppliedDay = 100, AppliedWindow = "saved-window" };
+        var scheduleReload = JsonSerializer.Deserialize<WorkerRosterEntry>(JsonSerializer.Serialize(worker.Clone()))!;
+        Check(scheduleReload.Schedule.Jobs.Count == 1 && scheduleReload.Schedule.Jobs[0].Area == "Forest"
+            && scheduleReload.Schedule.Jobs[0].End == 600 && scheduleReload.Schedule.AppliedWindow == "saved-window",
+            "Actual worker roster saves timetable, destinations and execution watermark");
+        scheduleReload.Schedule.Jobs.Clear();
+        Check(worker.Schedule.Jobs.Count == 1 && !legacy.Schedule.Enabled && legacy.Schedule.Jobs.Count == 0,
+            "Schedule cloning is independent and legacy workers keep ordinary orders");
+        Console.WriteLine("Worker stamina, saved rest and schedule checks passed.");
     }
 }

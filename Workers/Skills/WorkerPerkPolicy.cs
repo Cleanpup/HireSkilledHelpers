@@ -60,25 +60,25 @@ internal static class WorkerPerkPolicy
 
     public static string Name(WorkerSkill skill, int choice) => (skill, choice) switch
     {
-        (WorkerSkill.Farming, 1) => "Iridium crops", (WorkerSkill.Farming, 2) => "Triple harvest",
-        (WorkerSkill.Mining, 1) => "Double production", (WorkerSkill.Mining, 2) => "Geode specialist",
-        (WorkerSkill.Fishing, 1) => "Rapid fishing", (WorkerSkill.Fishing, 2) => "Prize catch",
-        (WorkerSkill.Foraging, 1) => "Abundant forage", (WorkerSkill.Foraging, 2) => "Iridium forage",
-        (WorkerSkill.Combat, 1) => "Lethal strike", (WorkerSkill.Combat, 2) => "Juggernaut", _ => "Not selected",
+        (WorkerSkill.Farming, 1) => WorkerText.Get("perk.iridium-crops", "Iridium crops"), (WorkerSkill.Farming, 2) => WorkerText.Get("perk.triple-harvest", "Triple harvest"),
+        (WorkerSkill.Mining, 1) => WorkerText.Get("perk.double-production", "Double production"), (WorkerSkill.Mining, 2) => WorkerText.Get("perk.geode-specialist", "Geode specialist"),
+        (WorkerSkill.Fishing, 1) => WorkerText.Get("perk.rapid-fishing", "Rapid fishing"), (WorkerSkill.Fishing, 2) => WorkerText.Get("perk.prize-catch", "Prize catch"),
+        (WorkerSkill.Foraging, 1) => WorkerText.Get("perk.abundant-forage", "Abundant forage"), (WorkerSkill.Foraging, 2) => WorkerText.Get("perk.iridium-forage", "Iridium forage"),
+        (WorkerSkill.Combat, 1) => WorkerText.Get("perk.lethal-strike", "Lethal strike"), (WorkerSkill.Combat, 2) => WorkerText.Get("perk.juggernaut", "Juggernaut"), _ => WorkerText.Get("perk.not-selected", "Not selected"),
     };
 
     public static string Description(WorkerSkill skill, int choice) => (skill, choice) switch
     {
-        (WorkerSkill.Farming, 1) => "Every harvested crop has iridium quality.",
-        (WorkerSkill.Farming, 2) => "Each crop harvest produces three times as many items.",
-        (WorkerSkill.Mining, 1) => "Independent mining produces twice as many items each hour.",
-        (WorkerSkill.Mining, 2) => "Independent mining produces only geodes at twice the normal total output rate. All four types are available at any depth.",
-        (WorkerSkill.Fishing, 1) => "Attempt a catch every 15 game minutes: twice the normal rate.",
-        (WorkerSkill.Fishing, 2) => "Catch the highest base-price eligible fish every 60 game minutes. Season, time, weather and access rules still apply.",
-        (WorkerSkill.Foraging, 1) => "Each gathered forage item yields five times as many items.",
-        (WorkerSkill.Foraging, 2) => "Every gathered forage item has iridium quality.",
-        (WorkerSkill.Combat, 1) => "One landed strike kills a vulnerable enemy.",
-        (WorkerSkill.Combat, 2) => "Four times maximum health. Stacks with Vitality for 800 HP.", _ => "Reach level 10 to choose a perk.",
+        (WorkerSkill.Farming, 1) => WorkerText.Get("perk.every-harvested-crop-has-iridium-quality", "Every harvested crop has iridium quality."),
+        (WorkerSkill.Farming, 2) => WorkerText.Get("perk.each-crop-harvest-produces-three-times-as", "Each crop harvest produces three times as many items."),
+        (WorkerSkill.Mining, 1) => WorkerText.Get("perk.independent-mining-produces-twice-as-many-items", "Independent mining produces twice as many items each hour."),
+        (WorkerSkill.Mining, 2) => WorkerText.Get("perk.independent-mining-produces-only-geodes-at-twice", "Independent mining produces only geodes at twice the normal total output rate. All four types are available at any depth."),
+        (WorkerSkill.Fishing, 1) => WorkerText.Get("perk.attempt-a-catch-every-15-game-minutes", "Attempt a catch every 15 game minutes: twice the normal rate."),
+        (WorkerSkill.Fishing, 2) => WorkerText.Get("perk.catch-the-highest-base-price-eligible-fish", "Catch the highest base-price eligible fish every 60 game minutes. Season, time, weather and access rules still apply."),
+        (WorkerSkill.Foraging, 1) => WorkerText.Get("perk.each-gathered-forage-item-yields-five-times", "Each gathered forage item yields five times as many items."),
+        (WorkerSkill.Foraging, 2) => WorkerText.Get("perk.every-gathered-forage-item-has-iridium-quality", "Every gathered forage item has iridium quality."),
+        (WorkerSkill.Combat, 1) => WorkerText.Get("perk.one-landed-strike-kills-a-vulnerable-enemy", "One landed strike kills a vulnerable enemy."),
+        (WorkerSkill.Combat, 2) => WorkerText.Get("perk.four-times-maximum-health-stacks-with-vitality", "Four times maximum health. Stacks with Vitality for 800 HP."), _ => WorkerText.Get("perk.reach-level-10-to-choose-a-perk", "Reach level 10 to choose a perk."),
     };
 
     private static bool Unlocked(int experience)

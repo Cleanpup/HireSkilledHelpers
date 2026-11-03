@@ -39,7 +39,8 @@ WorkerFishingPolicy.ObserveClock(reloaded, 12, 700, true);
 Check(reloaded.Minutes == 10, "Rewinding clock awarded time");
 WorkerFishingPolicy.ObserveClock(reloaded, 13, 600, false);
 Check(reloaded.CompletedAttempts == 0 && reloaded.CompletedCatches == 0 && reloaded.Minutes == 0 && reloaded.PendingCatches.Count == 1, "Day reset lost completed loot");
-Check(WorkerFishingPolicy.IsWithinWorkHours(2350) && !WorkerFishingPolicy.IsWithinWorkHours(2400), "Midnight hours wrong");
+Check(WorkerFishingPolicy.IsWithinWorkHours(2150) && !WorkerFishingPolicy.IsWithinWorkHours(2200)
+    && !WorkerFishingPolicy.IsWithinWorkHours(2400), "Shared evening return hours wrong");
 Check(WorkerTaskPolicy.IsTaskAllowed(WorkerProfession.Fisher, WorkerTaskKind.Fish) && !WorkerTaskPolicy.IsTaskAllowed(WorkerProfession.Farmer, WorkerTaskKind.Fish), "Profession task rule wrong");
 string[] legendary = { "159", "160", "163", "682", "775", "898", "899", "900", "901", "902" };
 foreach (string id in legendary) Check(!WorkerFishingCatchCatalog.IsAllowed("(O)" + id), "Legendary pending item admitted " + id);

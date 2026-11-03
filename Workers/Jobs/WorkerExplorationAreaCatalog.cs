@@ -10,7 +10,7 @@ internal static class WorkerExplorationAreaCatalog
     public static bool IsValid(string? area) => area is Mines or SkullCavern or Volcano;
     public static string GetLabel(string? area) => area switch
     {
-        Mines => "Mines", SkullCavern => "Skull Cavern", Volcano => "Ginger Island Volcano", _ => "Unknown area",
+        Mines => WorkerText.Get("area.mines", "Mines"), SkullCavern => WorkerText.Get("area.skull-cavern", "Skull Cavern"), Volcano => WorkerText.Get("area.ginger-island-volcano", "Ginger Island Volcano"), _ => WorkerText.Get("area.unknown-area", "Unknown area"),
     };
     // Exploration never creates or enters a generated dungeon floor.
     public static string Entrance(string area) => area switch

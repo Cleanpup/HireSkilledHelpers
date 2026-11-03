@@ -38,27 +38,27 @@ internal sealed class WorkerPermitEventManager
     {
         if (!Context.IsWorldReady)
         {
-            message = "Load a save before requesting Mayor Lewis's visit.";
+            message = WorkerText.Get("message.load-a-save-before-requesting-mayor-lewis", "Load a save before requesting Mayor Lewis's visit.");
             return false;
         }
         if (!Context.IsMainPlayer)
         {
-            message = "Only the farm host can request Mayor Lewis's visit.";
+            message = WorkerText.Get("message.only-the-farm-host-can-request-mayor", "Only the farm host can request Mayor Lewis's visit.");
             return false;
         }
         if (Game1.currentLocation is not Farm)
         {
-            message = "Go outside onto the Farm, then run workerpermit again.";
+            message = WorkerText.Get("message.go-outside-onto-the-farm-then-run", "Go outside onto the Farm, then run workerpermit again.");
             return false;
         }
         if (this.pendingEvent is not null)
         {
-            message = "Mayor Lewis's farmhand visit is already playing or finishing.";
+            message = WorkerText.Get("message.mayor-lewis-s-farmhand-visit-is-already", "Mayor Lewis's farmhand visit is already playing or finishing.");
             return false;
         }
         if (this.manualVisitRequested)
         {
-            message = "Mayor Lewis's visit is already queued. Stay on the Farm and stand still on clear ground when the game is unpaused.";
+            message = WorkerText.Get("message.mayor-lewis-s-visit-is-already-queued", "Mayor Lewis's visit is already queued. Stay on the Farm and stand still on clear ground when the game is unpaused.");
             return true;
         }
 
@@ -67,7 +67,7 @@ internal sealed class WorkerPermitEventManager
         this.manualVisitRequested = true;
         this.freeTicks = 0;
         this.retryTicks = 0;
-        message = "Mayor Lewis's visit is queued, even before Spring 8. Return to the game, close any menu, and stand still on clear ground on the Farm. Existing permission is preserved; leaving the Farm cancels the request.";
+        message = WorkerText.Get("message.mayor-lewis-s-visit-is-queued-even", "Mayor Lewis's visit is queued, even before Spring 8. Return to the game, close any menu, and stand still on clear ground on the Farm. Existing permission is preserved; leaving the Farm cancels the request.");
         return true;
     }
 
@@ -147,7 +147,11 @@ internal sealed class WorkerPermitEventManager
                 .Replace("{{farmerFacing}}", Format(farmerFacing))
                 .Replace("{{mayorFacing}}", Format((farmerFacing + 2) % 4))
                 .Replace("{{hiringCost}}", Format(WorkerEmploymentTerms.HiringCost))
-                .Replace("{{dailyWage}}", Format(WorkerEmploymentTerms.DailyWage));
+                .Replace("{{dailyWage}}", Format(WorkerEmploymentTerms.DailyWage))
+                .Replace("{{permitGreeting}}", WorkerText.EventDialogue("event.permit.greeting", "Hello, @! I hope the farm is treating you well.$h#$b#There's always more to do around here, isn't there? I stopped by with a bit of good news."))
+                .Replace("{{permitPermission}}", WorkerText.EventDialogue("event.permit.permission", "As mayor, I'm giving you permission to hire farmhands for your farm.#$b#An extra pair of hands can make a big difference. You can choose their work and manage your crew yourself."))
+                .Replace("{{permitWages}}", WorkerText.EventDialogue("event.permit.wages", "Just remember, an extra pair of hands comes with an extra mouth to feed! Be sure to set aside some gold for hiring and daily wages.$h#$b#Take good care of your crew, and they'll help you take good care of this place."))
+                .Replace("{{permitGoodbye}}", WorkerText.EventDialogue("event.permit.goodbye", "You're all set! Use your business menu key — B by default — to open Farm Crew whenever you're ready to hire your first worker.$h"));
 
             Farmer host = Game1.player;
             // Generated script: no Data/Events asset registration or entry-only trigger.

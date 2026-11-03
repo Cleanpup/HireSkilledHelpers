@@ -208,7 +208,7 @@ internal sealed class WorkerNavigationManager
     public bool TryStartTravel(NPC worker, WorkerNavigationTarget target, string triggerReason,
         out WorkerNavigationTarget resolvedTarget, Func<Point, bool>? landingValidator = null,
         Action<WorkerNavigationTarget>? onWarpArrival = null, Func<Point, bool>? stepValidator = null,
-        bool retryBlockedRoute = true)
+        bool retryBlockedRoute = true, Stack<Point>? preparedLocalRoute = null)
     {
         resolvedTarget = target;
         if (!Context.IsWorldReady || !Context.IsMainPlayer || this.HasForeignController(worker))
@@ -255,7 +255,9 @@ internal sealed class WorkerNavigationManager
         {
             if (worker.currentLocation == destination)
             {
-                Stack<Point>? path = this.FindCollisionAwarePath(worker.TilePoint, target.Tile, destination, worker);
+                Stack<Point>? path = preparedLocalRoute ?? this.FindCollisionAwarePath(worker.TilePoint, target.Tile, destination, worker);
+                if (preparedLocalRoute is not null && (preparedLocalRoute.Count == 0 || preparedLocalRoute.Peek() != worker.TilePoint || preparedLocalRoute.Last() != target.Tile
+                    || !this.IsWalkableWorkTile(destination, worker, target.Tile))) return false;
                 if (path is { Count: > 0 })
                 {
                     routeDescription = new SchedulePathDescription(path, target.FacingDirection, null, null, target.LocationName, target.Tile);
@@ -648,6 +650,13 @@ internal sealed class WorkerNavigationManager
             return false;
 
         HashSet<Point> warpPoints = this.GetPotentialWarpPoints(source, worker);
+        if (source is StardewValley.Farm farm
+            && Game1.getLocationFromName(target.LocationName) is StardewValley.Locations.Cabin)
+        {
+            var cabin = farm.buildings.FirstOrDefault(b => b.GetIndoors()?.NameOrUniqueName == target.LocationName);
+            if (cabin is null) return false;
+            warpPoints = new HashSet<Point> { new(cabin.tileX.Value + cabin.humanDoor.X, cabin.tileY.Value + cabin.humanDoor.Y) };
+        }
 
         List<WorkerWarpOption<ReachableWarpLeg>> options = new();
         foreach (Point warpPoint in warpPoints)
@@ -694,7 +703,7 @@ internal sealed class WorkerNavigationManager
         }
 
         // Farmhouse doors are building warps and don't always appear in location.warps.
-        string? doorDestination = source.NameOrUniqueName switch
+        string? doorDestination = source is StardewValley.Locations.FarmHouse ? "Farm" : source.NameOrUniqueName switch
         {
             "FarmHouse" => "Farm",
             "Farm" => "FarmHouse",

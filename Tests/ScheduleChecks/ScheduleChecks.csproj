@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net8.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../Workers/Scheduling/WorkerDaySchedule.cs" />
+    <Compile Include="../../Workers/Scheduling/WorkerScheduleTrace.cs" />
+    <Compile Include="../../Workers/Scheduling/WorkerSchedulePolicy.cs" />
+    <Compile Include="../../Workers/WorkerShellManager.Schedule.cs" />
+    <Compile Include="../../Workers/WorkerBehaviorManager.Schedule.cs" />
+    <Compile Include="../../Workers/Jobs/WorkerTaskPolicy.cs" />
+    <Compile Include="../../Workers/Model/WorkerTaskKind.cs" />
+    <Compile Include="../../Workers/Model/WorkerProfession.cs" />
+    <Compile Include="../../Workers/Model/WorkerSummarySnapshot.cs" />
+    <Compile Include="../../Workers/UI/WorkerScheduleMenu.cs" />
+    <Compile Include="../../Workers/UI/WorkerScheduleBlock.cs" />
+    <Reference Include="MonoGame.Framework"><HintPath>$(GamePath)/MonoGame.Framework.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>

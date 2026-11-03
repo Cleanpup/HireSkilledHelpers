@@ -129,7 +129,7 @@ internal sealed class WorkerIdleMovementManager
                 }
                 this.nextMoveTicks[workerId] = Game1.ticks + (started ? 90 : RetryDelayTicks);
             }
-            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", "Heading out to the Farm", 0, null);
+            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", WorkerText.Get("message.heading-out-to-the-farm", "Heading out to the Farm"), 0, null);
         }
 
         this.outboundLandings.Remove(workerId);
@@ -140,18 +140,18 @@ internal sealed class WorkerIdleMovementManager
         {
             if (!this.navigation.HasActiveRoute(workerId) && worker.controller is null && this.Ready(workerId))
             {
-                WorkerNavigationTarget? home = this.shells.GetWorkerReturnTargets(worker).FirstOrDefault();
+                WorkerNavigationTarget? home = this.shells.GetFarmhouseTransitTarget(worker);
                 bool leavingPorch = home is not null && this.navigation.TryStartTravel(worker, home,
                     "idle leave farmhouse porch", out _, retryBlockedRoute: false);
                 if (leavingPorch)
                     this.monitor.Log($"{worker.displayName} is leaving the isolated Farmhouse porch through the door before choosing a Farm idle destination.", LogLevel.Trace);
                 this.nextMoveTicks[workerId] = Game1.ticks + (leavingPorch ? 90 : RetryDelayTicks);
             }
-            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", "Heading out to the Farm", 0, null);
+            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", WorkerText.Get("message.heading-out-to-the-farm", "Heading out to the Farm"), 0, null);
         }
 
         if (this.navigation.HasActiveRoute(workerId) || worker.controller is not null)
-            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", "Walking around the Farm", 0,
+            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", WorkerText.Get("message.walking-around-the-farm", "Walking around the Farm"), 0,
                 this.destinations.TryGetValue(workerId, out Point destinationTile) ? destinationTile : null);
 
         if (this.destinations.Remove(workerId, out Point lastDestination))
@@ -166,12 +166,12 @@ internal sealed class WorkerIdleMovementManager
         }
 
         if (!this.Ready(workerId))
-            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Idle", "Looking around the Farm", 0, null);
+            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Idle", WorkerText.Get("message.looking-around-the-farm", "Looking around the Farm"), 0, null);
 
         if (!hasFarmRegion)
         {
             this.nextMoveTicks[workerId] = Game1.ticks + RetryDelayTicks;
-            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Idle", "Looking around the Farm", 0, null);
+            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Idle", WorkerText.Get("message.looking-around-the-farm", "Looking around the Farm"), 0, null);
         }
 
         Point[] candidates = reachable.Where(tile => Distance(tile, worker.TilePoint) >= MinimumWanderDistance
@@ -190,11 +190,11 @@ internal sealed class WorkerIdleMovementManager
                     "idle wander", out WorkerNavigationTarget target, retryBlockedRoute: false))
                 continue;
             this.destinations[workerId] = target.Tile;
-            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", "Walking around the Farm", 0, target.Tile);
+            return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Traveling", WorkerText.Get("message.walking-around-the-farm", "Walking around the Farm"), 0, target.Tile);
         }
 
         this.nextMoveTicks[workerId] = Game1.ticks + RetryDelayTicks;
-        return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Idle", "Looking around the Farm", 0, null);
+        return new WorkerRuntimeSnapshot(WorkerTaskKind.Idle, "Idle", WorkerText.Get("message.looking-around-the-farm", "Looking around the Farm"), 0, null);
     }
 
     private bool TryGetFarmEntranceRegion(NPC worker, out Farm farm, out Point door, out List<Point> tiles)

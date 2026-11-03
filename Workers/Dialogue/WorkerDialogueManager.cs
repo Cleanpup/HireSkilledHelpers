@@ -70,7 +70,8 @@ internal sealed class WorkerDialogueManager
     {
         if (e.NameWithoutLocale.IsEquivalentTo(DialogueAssetName))
         {
-            e.LoadFromModFile<Dictionary<string, string>>(DefaultDialoguePath, AssetLoadPriority.Medium);
+            e.LoadFrom(() => this.helper.ModContent.Load<Dictionary<string, string>>(DefaultDialoguePath)
+                .ToDictionary(pair => pair.Key, pair => WorkerText.Get("dialogue." + pair.Key, pair.Value)), AssetLoadPriority.Medium);
         }
     }
 
@@ -101,17 +102,22 @@ internal sealed class WorkerDialogueManager
         }
 
         WorkerTaskKind task = this.workerShellManager.GetAssignedTask(workerId);
-        bool blockedMonster = task == WorkerTaskKind.SlayMonsters
+        bool sleeping = WorkerSleepAnimationManager.IsSleeping(worker);
+        bool blockedMonster = !sleeping && task == WorkerTaskKind.SlayMonsters
             && worker.modData.TryGetValue(WorkerCombatManager.BlockedMonsterDataKey, out string? blockedLocation)
             && string.Equals(blockedLocation, location.NameOrUniqueName, StringComparison.Ordinal);
-        WorkerObstacleReport? report = this.workerShellManager.GetPendingObstacleReport(workerId);
+        // Sleep takes priority, without acknowledging or discarding an unread report.
+        WorkerObstacleReport? report = sleeping ? null : this.workerShellManager.GetPendingObstacleReport(workerId);
         if (report is not null && this.locallyAcknowledgedReports.Contains(report.Id))
             report = null;
         (string key, string text) = blockedMonster
-            ? ("BlockedMonster", "I see a monster but I can't get to it!")
+            ? ("BlockedMonster", WorkerText.Get("message.i-see-a-monster-but-i-can", "I see a monster but I can't get to it!"))
             : report is not null
-                ? ($"ObstacleReport:{report.Id}", report.Message)
-                : this.GetDialogueLine(workerId, task);
+                ? ($"ObstacleReport:{report.Id}", WorkerText.Get(report.TranslationKey ?? string.Empty, report.Message,
+                    ("task", report.Task == WorkerTaskKind.Idle && report.TranslationKey == "dialogue.obstacle.home"
+                        ? WorkerText.Get("label.returning-home", "returning home") : WorkerTaskPolicy.GetTaskLabel(report.Task).ToLowerInvariant()),
+                    ("area", WorkerForageAreaCatalog.GetDisplayName(report.LocationName))))
+                : this.GetDialogueLine(workerId, task, sleeping);
         string resolvedText = text
             .Replace("{{workerName}}", worker.displayName, StringComparison.Ordinal)
             .Replace("{{task}}", WorkerTaskPolicy.GetTaskLabel(task), StringComparison.Ordinal);
@@ -132,7 +138,7 @@ internal sealed class WorkerDialogueManager
         return true;
     }
 
-    private (string Key, string Text) GetDialogueLine(string workerId, WorkerTaskKind task)
+    private (string Key, string Text) GetDialogueLine(string workerId, WorkerTaskKind task, bool sleeping)
     {
         Dictionary<string, string>? dialogue = null;
         try
@@ -147,6 +153,10 @@ internal sealed class WorkerDialogueManager
                 this.assetFailureLogged = true;
             }
         }
+
+        if (sleeping)
+            return WorkerSleepingDialogue.Select(dialogue, workerId,
+                unchecked(GetStableWorkerOffset(workerId) + (uint)Game1.Date.TotalDays));
 
         string taskKey = task.ToString();
         if (this.workerShellManager.GetWorkerProfession(workerId) == WorkerProfession.Fisher)
@@ -163,7 +173,7 @@ internal sealed class WorkerDialogueManager
                     return (lines[index].Key, lines[index].Value);
                 }
             }
-            return ("FisherFallback", task == WorkerTaskKind.Fish ? "I'll keep casting while the fish are biting." : "My rod's ready whenever you need me.");
+            return ("FisherFallback", task == WorkerTaskKind.Fish ? WorkerText.Get("message.i-ll-keep-casting-while-the-fish", "I'll keep casting while the fish are biting.") : WorkerText.Get("message.my-rod-s-ready-whenever-you-need", "My rod's ready whenever you need me."));
         }
         string[] prefixes =
         {
@@ -191,7 +201,7 @@ internal sealed class WorkerDialogueManager
             }
         }
 
-        return ("Fallback", "I'm ready when you need me.");
+        return ("Fallback", WorkerText.Get("message.i-m-ready-when-you-need-me", "I'm ready when you need me."));
     }
 
     private static uint GetStableWorkerOffset(string workerId)

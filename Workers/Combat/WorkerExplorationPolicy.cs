@@ -56,14 +56,14 @@ internal static class WorkerExplorationPolicy
     }
 
     public static string? UnavailableReason(string area, bool minesOpen, bool busRepaired,
-        bool skullKey, bool boatRepaired, bool islandNorthOpen) => area switch
+        bool skullKey, bool boatRepaired, bool islandNorthOpen, bool mining = false) => area switch
     {
-        WorkerExplorationAreaCatalog.Mines when !minesOpen => "The mine entrance is still blocked",
-        WorkerExplorationAreaCatalog.SkullCavern when !busRepaired => "Repair the bus before exploring Skull Cavern",
-        WorkerExplorationAreaCatalog.SkullCavern when !skullKey => "Find the Skull Key before exploring Skull Cavern",
-        WorkerExplorationAreaCatalog.Volcano when !boatRepaired => "Repair Willy's boat before exploring the Volcano",
-        WorkerExplorationAreaCatalog.Volcano when !islandNorthOpen => "Open the north path on Ginger Island first",
-        _ when !WorkerExplorationAreaCatalog.IsValid(area) => "Unknown exploration area",
+        WorkerExplorationAreaCatalog.Mines when !minesOpen => WorkerText.Get("access.the-mine-entrance-is-still-blocked", "The mine entrance is still blocked"),
+        WorkerExplorationAreaCatalog.SkullCavern when !busRepaired => mining ? WorkerText.Get("access.repair-the-bus-before-exploring-skull-cavern.mining", "Repair the bus before mining Skull Cavern") : WorkerText.Get("access.repair-the-bus-before-exploring-skull-cavern", "Repair the bus before exploring Skull Cavern"),
+        WorkerExplorationAreaCatalog.SkullCavern when !skullKey => mining ? WorkerText.Get("access.find-the-skull-key-before-exploring-skull-cavern.mining", "Find the Skull Key before mining Skull Cavern") : WorkerText.Get("access.find-the-skull-key-before-exploring-skull-cavern", "Find the Skull Key before exploring Skull Cavern"),
+        WorkerExplorationAreaCatalog.Volcano when !boatRepaired => mining ? WorkerText.Get("access.repair-willy-s-boat-before-exploring-the-volcano.mining", "Repair Willy's boat before mining the Volcano") : WorkerText.Get("access.repair-willy-s-boat-before-exploring-the-volcano", "Repair Willy's boat before exploring the Volcano"),
+        WorkerExplorationAreaCatalog.Volcano when !islandNorthOpen => WorkerText.Get("access.open-the-north-path-on-ginger-island-first", "Open the north path on Ginger Island first"),
+        _ when !WorkerExplorationAreaCatalog.IsValid(area) => WorkerText.Get("access.unknown-exploration-area", "Unknown exploration area"),
         _ => null,
     };
 

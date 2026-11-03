@@ -96,7 +96,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
         string initialName,
         Action<WorkerAppearanceData, WorkerProfession, string> onSave,
         Action? onClosed = null,
-        string title = "Worker Appearance")
+        string? title = null)
         : base(
             Game1.uiViewport.Width / 2 - (632 + IClickableMenu.borderWidth * 2) / 2,
             Game1.uiViewport.Height / 2 - (648 + IClickableMenu.borderWidth * 2) / 2 - 64,
@@ -106,7 +106,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
     {
         this.onSave = onSave;
         this.onClosed = onClosed;
-        this.title = title;
+        this.title = title ?? WorkerText.Get("hiring.worker-appearance", "Worker Appearance");
         this.selectedProfession = Enum.IsDefined(typeof(WorkerProfession), initialProfession)
             ? initialProfession
             : WorkerProfession.Farmer;
@@ -116,7 +116,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
         {
             Height = 48,
             textLimit = WorkerNamePolicy.MaximumLength,
-            TitleText = "Worker name",
+            TitleText = WorkerText.Get("hiring.worker-name", "Worker name"),
         };
         this.nameBox.OnEnterPressed += box => box.Selected = false;
 
@@ -210,7 +210,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
         {
             if (!WorkerNamePolicy.TryNormalize(this.nameBox.Text, out string name))
             {
-                this.nameError = $"Enter a name (1–{WorkerNamePolicy.MaximumLength} characters).";
+                this.nameError = WorkerText.Get("hiring.enter-a-name-1-characters", "Enter a name (1–{{maximumLength}} characters).", ("maximumLength", WorkerNamePolicy.MaximumLength));
                 Game1.playSound("bigDeSelect");
                 this.nameBox.SelectMe();
                 return;
@@ -365,9 +365,9 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
             this.DrawSelectionField(b, field);
         }
 
-        this.DrawColorPickerSection(b, "Eye Color", this.eyeColorPicker, this.eyeColorLabelPosition);
-        this.DrawColorPickerSection(b, "Hair Color", this.hairColorPicker, this.hairColorLabelPosition);
-        this.DrawColorPickerSection(b, "Pants Color", this.pantsColorPicker, this.pantsColorLabelPosition);
+        this.DrawColorPickerSection(b, WorkerText.Get("hiring.eye-color", "Eye Color"), this.eyeColorPicker, this.eyeColorLabelPosition);
+        this.DrawColorPickerSection(b, WorkerText.Get("hiring.hair-color", "Hair Color"), this.hairColorPicker, this.hairColorLabelPosition);
+        this.DrawColorPickerSection(b, WorkerText.Get("hiring.pants-color", "Pants Color"), this.pantsColorPicker, this.pantsColorLabelPosition);
 
         this.okButton.draw(b, Color.White, 0.75f);
 
@@ -392,7 +392,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
 
         if (!this.professionDropdownOpen)
         {
-            Utility.drawTextWithShadow(b, "Worker name", Game1.smallFont,
+            Utility.drawTextWithShadow(b, WorkerText.Get("hiring.worker-name", "Worker name"), Game1.smallFont,
                 new Vector2(this.nameBoxBounds.X, this.nameBoxBounds.Y - 29), Game1.textColor);
             this.nameBox.Draw(b);
             if (this.nameError.Length > 0)
@@ -436,7 +436,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
             "Male",
             new Rectangle(this.xPositionOnScreen + IClickableMenu.spaceToClearSideBorder + IClickableMenu.borderWidth + 40, this.yPositionOnScreen + IClickableMenu.borderWidth + IClickableMenu.spaceToClearTopBorder + 192, 64, 64),
             null,
-            "Male",
+            WorkerText.Get("hiring.male", "Male"),
             Game1.mouseCursors,
             new Rectangle(128, 192, 16, 16),
             4f);
@@ -444,7 +444,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
             "Female",
             new Rectangle(this.xPositionOnScreen + IClickableMenu.spaceToClearSideBorder + IClickableMenu.borderWidth + 128, this.yPositionOnScreen + IClickableMenu.borderWidth + IClickableMenu.spaceToClearTopBorder + 192, 64, 64),
             null,
-            "Female",
+            WorkerText.Get("hiring.female", "Female"),
             Game1.mouseCursors,
             new Rectangle(144, 192, 16, 16),
             4f);
@@ -462,18 +462,18 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
                 64,
                 64),
             null,
-            "Hire worker with this name and appearance",
+            WorkerText.Get("hiring.hire-worker-with-this-name-and-appearance", "Hire worker with this name and appearance"),
             Game1.mouseCursors,
             Game1.getSourceRectForStandardTileSheet(Game1.mouseCursors, 46),
             1f);
 
         this.selectionFields.Clear();
         int baseSelectionY = this.yPositionOnScreen + IClickableMenu.borderWidth + IClickableMenu.spaceToClearTopBorder + 256;
-        this.AddSelectionField("Skin", baseSelectionY + 0, this.GetSkinSubLabel, this.ChangeSkinTone);
-        this.AddSelectionField("Hair", baseSelectionY + 68, this.GetHairSubLabel, this.ChangeHairStyle);
-        this.AddSelectionField("Shirt", baseSelectionY + 136, this.GetShirtSubLabel, this.ChangeShirt);
-        this.AddSelectionField("Pants", baseSelectionY + 204, this.GetPantsSubLabel, this.ChangePants);
-        this.AddSelectionField("Acc.", baseSelectionY + 272, this.GetAccessorySubLabel, this.ChangeAccessory);
+        this.AddSelectionField("Skin", baseSelectionY + 0, this.GetSkinSubLabel, this.ChangeSkinTone, WorkerText.Get("hiring.skin", "Skin"));
+        this.AddSelectionField("Hair", baseSelectionY + 68, this.GetHairSubLabel, this.ChangeHairStyle, WorkerText.Get("hiring.hair", "Hair"));
+        this.AddSelectionField("Shirt", baseSelectionY + 136, this.GetShirtSubLabel, this.ChangeShirt, WorkerText.Get("hiring.shirt", "Shirt"));
+        this.AddSelectionField("Pants", baseSelectionY + 204, this.GetPantsSubLabel, this.ChangePants, WorkerText.Get("hiring.pants", "Pants"));
+        this.AddSelectionField("Acc.", baseSelectionY + 272, this.GetAccessorySubLabel, this.ChangeAccessory, WorkerText.Get("hiring.acc", "Acc."));
 
         int pickerX = this.xPositionOnScreen + IClickableMenu.spaceToClearSideBorder + 320 + 48 + IClickableMenu.borderWidth;
         int pickerY = baseSelectionY;
@@ -524,18 +524,18 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
 
     private void DrawProfessionSelector(SpriteBatch b)
     {
-        Utility.drawTextWithShadow(b, "Worker job", Game1.smallFont,
+        Utility.drawTextWithShadow(b, WorkerText.Get("hiring.worker-job", "Worker job"), Game1.smallFont,
             new Vector2(this.professionDropdownBounds.X, this.professionDropdownBounds.Y - 31), Game1.textColor);
         this.DrawProfessionRow(b, this.professionDropdownBounds,
             $"{WorkerTaskPolicy.GetProfessionLabel(this.selectedProfession)}  {(this.professionDropdownOpen ? "^" : "v")}", selected: true);
         if (!this.professionDropdownOpen)
             return;
 
-        this.DrawProfessionRow(b, this.farmerProfessionBounds, "Farmer", this.selectedProfession == WorkerProfession.Farmer);
-        this.DrawProfessionRow(b, this.foragerProfessionBounds, "Forager", this.selectedProfession == WorkerProfession.Forager);
-        this.DrawProfessionRow(b, this.combatProfessionBounds, "Fighter", this.selectedProfession == WorkerProfession.CombatWorker);
-        this.DrawProfessionRow(b, this.minerProfessionBounds, "Miner", this.selectedProfession == WorkerProfession.Miner);
-        this.DrawProfessionRow(b, this.fisherProfessionBounds, "Fisher", this.selectedProfession == WorkerProfession.Fisher);
+        this.DrawProfessionRow(b, this.farmerProfessionBounds, WorkerText.Get("hiring.farmer", "Farmer"), this.selectedProfession == WorkerProfession.Farmer);
+        this.DrawProfessionRow(b, this.foragerProfessionBounds, WorkerText.Get("hiring.forager", "Forager"), this.selectedProfession == WorkerProfession.Forager);
+        this.DrawProfessionRow(b, this.combatProfessionBounds, WorkerText.Get("hiring.fighter", "Fighter"), this.selectedProfession == WorkerProfession.CombatWorker);
+        this.DrawProfessionRow(b, this.minerProfessionBounds, WorkerText.Get("hiring.miner", "Miner"), this.selectedProfession == WorkerProfession.Miner);
+        this.DrawProfessionRow(b, this.fisherProfessionBounds, WorkerText.Get("hiring.fisher", "Fisher"), this.selectedProfession == WorkerProfession.Fisher);
     }
 
     private void DrawProfessionRow(SpriteBatch b, Rectangle bounds, string text, bool selected)
@@ -547,7 +547,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
             new Vector2(bounds.X + 14, bounds.Y + (bounds.Height - size.Y) / 2f), Game1.textColor);
     }
 
-    private void AddSelectionField(string label, int rowY, Func<string> getSubLabel, Action<int> change)
+    private void AddSelectionField(string label, int rowY, Func<string> getSubLabel, Action<int> change, string? caption = null)
     {
         int leftX = this.xPositionOnScreen + 16 + IClickableMenu.spaceToClearSideBorder + IClickableMenu.borderWidth;
         int rightX = this.xPositionOnScreen + 16 + IClickableMenu.spaceToClearSideBorder + 128 + IClickableMenu.borderWidth;
@@ -571,7 +571,7 @@ internal sealed class WorkerAppearanceMenu : IClickableMenu
             1f);
 
         this.selectionFields.Add(new SelectionField(
-            label,
+            caption ?? label,
             getSubLabel,
             change,
             new Vector2(labelX, rowY + 16),

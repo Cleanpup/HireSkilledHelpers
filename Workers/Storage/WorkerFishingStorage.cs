@@ -23,7 +23,7 @@ internal static class WorkerFishingStorage
             {
                 if (ItemRegistry.GetData(caught.ItemId) is null)
                 {
-                    error = $"Item {caught.ItemId} is unavailable; restore its content mod. The catch is preserved.";
+                    error = WorkerText.Get("message.item-is-unavailable-restore-its-content-mod", "Item {{itemId}} is unavailable; restore its content mod. The catch is preserved.", ("itemId", caught.ItemId));
                     return false;
                 }
                 item = ItemRegistry.Create(caught.ItemId);

@@ -10,7 +10,7 @@ using StardewValley.Locations;
 
 namespace HireSkilledHelpers.Workers;
 
-internal sealed class WorkerShellManager
+internal sealed partial class WorkerShellManager
 {
     private readonly IModHelper helper;
     private readonly Func<bool> featuresAvailable;
@@ -23,7 +23,8 @@ internal sealed class WorkerShellManager
     private readonly List<WorkerRosterEntry> savedWorkers = new();
     private readonly Dictionary<string, Texture2D> generatedSpriteSheets = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, Texture2D> generatedPortraits = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, NPC> runtimeWorkers = new(StringComparer.OrdinalIgnoreCase);
+    private readonly WorkerReferenceCache<NPC> runtimeWorkers = new();
+    private readonly Dictionary<string, int> nextStaleRecoveryTicks = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly List<(NPC Worker, GameLocation Location)> detachedWorkers = new();
     private readonly Dictionary<string, NPC> clientAppearanceWorkers = new(StringComparer.OrdinalIgnoreCase);
@@ -78,13 +79,13 @@ internal sealed class WorkerShellManager
         WorkerRosterEntry? worker = this.GetWorkerEntry(workerId);
         if (worker is null)
         {
-            message = "That worker is no longer employed.";
+            message = WorkerText.Get("message.that-worker-is-no-longer-employed", "That worker is no longer employed.");
             return false;
         }
 
         if (destination is not null && !WorkerChestCatalog.TryGetChest(destination, out _))
         {
-            message = "That chest is no longer available. Choose another chest or the shipping bin.";
+            message = WorkerText.Get("message.that-chest-is-no-longer-available-choose", "That chest is no longer available. Choose another chest or the shipping bin.");
             return false;
         }
 
@@ -93,8 +94,8 @@ internal sealed class WorkerShellManager
         WorkerChestOption? selected = destination is null
             ? null
             : WorkerChestCatalog.GetAvailableChests().FirstOrDefault(option => option.LocationName == destination.LocationName && option.Tile == destination.Tile);
-        message = selected is null ? $"{worker.DisplayName} will place gathered items in the shipping bin."
-            : $"{worker.DisplayName} will place gathered items in the chest at {selected.Label}.";
+        message = selected is null ? WorkerText.Get("message.will-place-gathered-items-in-the-shipping", "{{displayName}} will place gathered items in the shipping bin.", ("displayName", worker.DisplayName))
+            : WorkerText.Get("message.will-place-gathered-items-in-the-chest", "{{displayName}} will place gathered items in the chest at {{label}}.", ("displayName", worker.DisplayName), ("label", selected.Label));
         return true;
     }
 
@@ -111,8 +112,10 @@ internal sealed class WorkerShellManager
             return;
         }
 
+        this.pendingWageNotices.Clear();
         this.savedWorkers.Clear();
         this.savedWorkers.AddRange(this.LoadRosterEntries());
+        this.restGeometry.Clear();
         this.notices.Clear();
         this.RemoveOrphanedWorkerShells();
         this.RebuildAllGeneratedSpriteSheets();
@@ -146,26 +149,26 @@ internal sealed class WorkerShellManager
 
         if (!WorkerNamePolicy.TryNormalize(displayName, out string name))
         {
-            message = $"Enter a worker name of 1–{WorkerNamePolicy.MaximumLength} characters.";
+            message = WorkerText.Get("message.enter-a-worker-name-of-1-characters", "Enter a worker name of 1–{{maximumLength}} characters.", ("maximumLength", WorkerNamePolicy.MaximumLength));
             return false;
         }
 
         if (this.savedWorkers.Count >= WorkerEmploymentTerms.MaximumWorkers)
         {
-            message = $"You can hire up to {WorkerEmploymentTerms.MaximumWorkers} workers.";
+            message = WorkerText.Get("message.you-can-hire-up-to-workers", "You can hire up to {{maximumWorkers}} workers.", ("maximumWorkers", WorkerEmploymentTerms.MaximumWorkers));
             return false;
         }
 
         if (Game1.player.Money < WorkerEmploymentTerms.HiringCost)
         {
-            message = $"Hiring costs {WorkerEmploymentTerms.HiringCost}g, including today's wages.";
+            message = WorkerText.Get("message.hiring-costs-g-including-today-s-wages", "Hiring costs {{hiringCost}}g, including today's wages.", ("hiringCost", WorkerEmploymentTerms.HiringCost));
             return false;
         }
 
         GameLocation? targetLocation = Game1.getLocationFromName(TestWorkerDefinition.LocationName);
         if (targetLocation is null || !this.TryFindNextAvailableSpawnTile(targetLocation, null, out Point spawnTile))
         {
-            message = "There is no clear space for a worker in the farmhouse. Clear some floor space and try again.";
+            message = WorkerText.Get("message.there-is-no-clear-space-for-a", "There is no clear space for a worker in the farmhouse. Clear some floor space and try again.");
             return false;
         }
 
@@ -199,13 +202,13 @@ internal sealed class WorkerShellManager
             this.savedWorkers.Remove(entry);
             this.RemoveWorkerShells(entry.WorkerId);
             this.DisposeGeneratedSpriteSheet(entry.WorkerId);
-            message = "The worker could not arrive. No gold was charged; see the SMAPI log for details.";
+            message = WorkerText.Get("message.the-worker-could-not-arrive-no-gold", "The worker could not arrive. No gold was charged; see the SMAPI log for details.");
             return false;
         }
 
         Game1.player.Money -= WorkerEmploymentTerms.HiringCost;
         this.PersistRoster();
-        message = $"Hired {entry.DisplayName} for {WorkerEmploymentTerms.HiringCost}g. Today's wages are included; assign a task in Workers.";
+        message = WorkerText.Get("message.hired-for-g-today-s-wages-are", "Hired {{displayName}} for {{hiringCost}}g. Today's wages are included; assign a task in Workers.", ("displayName", entry.DisplayName), ("hiringCost", WorkerEmploymentTerms.HiringCost));
         return true;
     }
 
@@ -219,7 +222,7 @@ internal sealed class WorkerShellManager
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         if (entry is null)
         {
-            message = "That worker is no longer employed.";
+            message = WorkerText.Get("message.that-worker-is-no-longer-employed", "That worker is no longer employed.");
             return false;
         }
         if (!this.TryStorePendingExploration(entry, out message))
@@ -230,7 +233,7 @@ internal sealed class WorkerShellManager
         this.savedWorkers.Remove(entry);
         this.DisposeGeneratedSpriteSheet(workerId);
         this.PersistRoster();
-        message = $"Dismissed {entry.DisplayName}. Paid hiring fees and wages are not refunded.";
+        message = WorkerText.Get("message.dismissed-paid-hiring-fees-and-wages-are", "Dismissed {{displayName}}. Paid hiring fees and wages are not refunded.", ("displayName", entry.DisplayName));
         return true;
     }
 
@@ -252,6 +255,7 @@ internal sealed class WorkerShellManager
         this.savedWorkers.Clear();
         this.detachedWorkers.Clear();
         this.runtimeWorkers.Clear();
+        this.nextStaleRecoveryTicks.Clear();
         this.PersistRoster();
         this.helper.Data.WriteSaveData<WorkerAppearanceData>(this.legacyAppearanceSaveDataKey, null);
         this.DisposeAllGeneratedSpriteSheets();
@@ -264,11 +268,11 @@ internal sealed class WorkerShellManager
         bool delivered = WorkerExplorationLootStorage.TryDeliver(entry.Exploration, this.GetHarvestDestination(entry.WorkerId),
             this.monitor, this.PersistRoster, out string error);
         if (!delivered)
-            message = $"{entry.DisplayName} still has saved exploration loot; dismissal deferred: {error}";
+            message = WorkerText.Get("message.still-has-saved-exploration-loot-dismissal-deferred", "{{displayName}} still has saved exploration loot; dismissal deferred: {{error}}", ("displayName", entry.DisplayName), ("error", error));
         if (delivered && !WorkerFishingStorage.TryDeliver(entry.Fishing, this.GetHarvestDestination(entry.WorkerId),
             this.monitor, this.PersistRoster, out error))
         {
-            message = $"{entry.DisplayName} still has saved fishing catches; dismissal deferred: {error}";
+            message = WorkerText.Get("message.still-has-saved-fishing-catches-dismissal-deferred", "{{displayName}} still has saved fishing catches; dismissal deferred: {{error}}", ("displayName", entry.DisplayName), ("error", error));
             return false;
         }
         return delivered;
@@ -289,7 +293,7 @@ internal sealed class WorkerShellManager
         if (!Context.IsWorldReady || !Context.IsMainPlayer || this.GetWorkerEntry(workerId) is not WorkerRosterEntry entry
             || !WorkerFishingPolicy.TryQueueCatch(entry, progress, catchItem, Game1.Date.TotalDays,
                 Context.IsMainPlayer, Context.IsWorldReady, this.CanWorkerWorkToday(workerId))) return false;
-        ApplyWorkerPerks(entry);
+        this.ApplyWorkerPerks(entry);
         this.PersistRoster();
         return true;
     }
@@ -320,13 +324,13 @@ internal sealed class WorkerShellManager
         if (!this.CanManageWorkers(out message)) return false;
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         if (entry is null || entry.Profession != WorkerProfession.Fisher || !WorkerFishingAreaCatalog.IsValid(area))
-        { message = "That fishing area is not available for this worker."; return false; }
+        { message = WorkerText.Get("message.that-fishing-area-is-not-available-for", "That fishing area is not available for this worker."); return false; }
         // Valid destinations remain browseable; the Fish assignment checks access before starting work.
         this.CancelFishing(workerId);
         entry.FishingArea = area;
         WorkerTaskPolicy.AssignTask(entry, WorkerTaskKind.Idle, Game1.Date.TotalDays);
         this.PersistRoster();
-        message = $"{entry.DisplayName} will fish at {WorkerFishingAreaCatalog.Label(area)}. Choose Fish to begin.";
+        message = WorkerText.Get("message.will-fish-at-choose-fish-to-begin", "{{displayName}} will fish at {{area}}. Choose Fish to begin.", ("displayName", entry.DisplayName), ("area", WorkerFishingAreaCatalog.Label(area)));
         return true;
     }
 
@@ -341,17 +345,17 @@ internal sealed class WorkerShellManager
     public bool TrySetAllWorkerTestLevels(int level, out string message)
     {
         if (!this.CanManageWorkers(out message)) return false;
-        if (level is not (5 or 7 or 10)) { message = "Choose level 5, 7 or 10."; return false; }
-        if (this.savedWorkers.Count == 0) { message = "No hired workers to update."; return false; }
+        if (level is not (5 or 7 or 10)) { message = WorkerText.Get("message.choose-level-5-7-or-10", "Choose level 5, 7 or 10."); return false; }
+        if (this.savedWorkers.Count == 0) { message = WorkerText.Get("message.no-hired-workers-to-update", "No hired workers to update."); return false; }
         foreach (WorkerRosterEntry entry in this.savedWorkers)
         {
             WorkerExperiencePolicy.TrySetTestLevel(entry, level, Context.IsMainPlayer, Context.IsWorldReady);
-            ApplyWorkerPerks(entry);
+            this.ApplyWorkerPerks(entry);
             if (this.TryGetWorker(entry.WorkerId, out NPC? worker) && worker is not null)
                 worker.addedSpeed = WorkerPerkPolicy.HasMovementPerk(entry.Experience) ? worker.speed * .75f : 0;
         }
         this.PersistRoster();
-        message = $"Set all five skills to level {level} for {this.savedWorkers.Count} hired workers. Saved perk choices are retained; level-ten effects only apply at level ten.";
+        message = WorkerText.Get("message.set-all-five-skills-to-level-for", "Set all five skills to level {{level}} for {{count}} hired workers. Saved perk choices are retained; level-ten effects only apply at level ten.", ("level", level), ("count", this.savedWorkers.Count));
         return true;
     }
 
@@ -364,18 +368,6 @@ internal sealed class WorkerShellManager
     public bool HasMovementPerk(string workerId)
         => WorkerPerkPolicy.HasMovementPerk(this.GetWorkerEntry(workerId)?.Experience);
 
-    public bool TrySelectPerk(string workerId, WorkerSkill skill, int choice, out string message)
-    {
-        if (!this.CanManageWorkers(out message)) return false;
-        if (this.GetWorkerEntry(workerId) is not { } entry
-            || !WorkerPerkPolicy.TrySelect(entry, skill, choice, Context.IsMainPlayer, Context.IsWorldReady))
-        { message = "Reach level 10 in this skill to choose a perk."; return false; }
-        ApplyWorkerPerks(entry);
-        this.PersistRoster();
-        message = $"{entry.DisplayName}: {WorkerPerkPolicy.Name(skill, choice)} applied. Switch anytime for free.";
-        return true;
-    }
-
     public WorkerStaminaState GetWorkerStamina(string workerId)
     {
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
@@ -387,17 +379,10 @@ internal sealed class WorkerShellManager
     public int GetWorkerMaxHealth(string workerId)
         => WorkerPerkPolicy.MaximumHealth(this.GetWorkerEntry(workerId)?.Experience, this.GetWorkerEntry(workerId)?.Perks);
 
-    private static bool ApplyWorkerPerks(WorkerRosterEntry entry)
-    {
-        bool changed = WorkerStaminaPolicy.SynchronizeMaximum(entry.Stamina, WorkerPerkPolicy.MaximumStamina(entry.Experience));
-        changed |= WorkerPerkPolicy.SynchronizeHealth(entry);
-        return changed;
-    }
-
     public void ObserveWorkerStamina(string workerId, bool recovering)
     {
         if (!Context.IsWorldReady || !Context.IsMainPlayer || this.GetWorkerEntry(workerId) is not WorkerRosterEntry entry) return;
-        bool perksChanged = ApplyWorkerPerks(entry);
+        bool perksChanged = this.ApplyWorkerPerks(entry);
         if (WorkerStaminaPolicy.Observe(entry.Stamina, Game1.Date.TotalDays, Game1.timeOfDay, recovering && this.IsFeatureUnlocked) || perksChanged)
             this.PersistRoster();
     }
@@ -423,7 +408,7 @@ internal sealed class WorkerShellManager
                 Context.IsWorldReady, confirmedCropChange, itemsCollected))
             return false;
 
-        ApplyWorkerPerks(entry);
+        this.ApplyWorkerPerks(entry);
         this.PersistRoster();
         return true;
     }
@@ -436,7 +421,7 @@ internal sealed class WorkerShellManager
                 Context.IsWorldReady, action))
             return false;
 
-        ApplyWorkerPerks(entry);
+        this.ApplyWorkerPerks(entry);
         this.PersistRoster();
         return true;
     }
@@ -448,7 +433,7 @@ internal sealed class WorkerShellManager
         if (entry is null || !WorkerExperiencePolicy.TryAwardCombatKill(entry, Context.IsMainPlayer,
                 Context.IsWorldReady, confirmedWorkerKill: true, monsterExperience))
             return false;
-        ApplyWorkerPerks(entry);
+        this.ApplyWorkerPerks(entry);
         this.PersistRoster();
         return true;
     }
@@ -483,14 +468,14 @@ internal sealed class WorkerShellManager
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         if (entry is null || entry.Profession != WorkerProfession.Miner || !WorkerMiningPolicy.IsValid(area))
         {
-            message = "That mining area is not available for this worker.";
+            message = WorkerText.Get("message.that-mining-area-is-not-available-for", "That mining area is not available for this worker.");
             return false;
         }
         // Selection sets Idle only. Mining assignments retain the unlock/location checks.
         entry.MiningArea = area;
         WorkerTaskPolicy.AssignTask(entry, WorkerTaskKind.Idle, Game1.Date.TotalDays);
         this.PersistRoster();
-        message = $"{entry.DisplayName} will mine in {WorkerMiningPolicy.GetLabel(area)}. Choose a mining job to begin.";
+        message = WorkerText.Get("message.will-mine-in-choose-a-mining-job", "{{displayName}} will mine in {{area}}. Choose a mining job to begin.", ("displayName", entry.DisplayName), ("area", WorkerMiningPolicy.GetLabel(area)));
         return true;
     }
 
@@ -516,7 +501,7 @@ internal sealed class WorkerShellManager
             return false;
         // Persist completion and its undelivered items together before delivery;
         // saving/reloading can't re-roll or credit the same simulated run twice.
-        ApplyWorkerPerks(entry);
+        this.ApplyWorkerPerks(entry);
         this.PersistRoster();
         return true;
     }
@@ -538,44 +523,19 @@ internal sealed class WorkerShellManager
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         if (entry is null || entry.Profession is not (WorkerProfession.CombatWorker or WorkerProfession.Miner) || !WorkerExplorationAreaCatalog.IsValid(area))
         {
-            message = "That exploration area is not available for this worker.";
+            message = WorkerText.Get("message.that-exploration-area-is-not-available-for", "That exploration area is not available for this worker.");
             return false;
         }
         this.CancelExploration(workerId);
         entry.ExplorationArea = area;
         WorkerTaskPolicy.AssignTask(entry, WorkerTaskKind.Idle, Game1.Date.TotalDays);
         this.PersistRoster();
-        message = $"{entry.DisplayName}: {WorkerExplorationAreaCatalog.GetLabel(area)}. Choose {(entry.Profession == WorkerProfession.Miner ? "Independent mining" : "Explore Area")} to begin.";
+        message = WorkerText.Get("message.choose-to-begin", "{{displayName}}: {{area}}. Choose {{order}} to begin.", ("displayName", entry.DisplayName), ("area", WorkerExplorationAreaCatalog.GetLabel(area)), ("order", (entry.Profession == WorkerProfession.Miner ? WorkerText.Get("message.independent-mining", "Independent mining") : WorkerText.Get("message.explore-area", "Explore Area"))));
         return true;
     }
 
     public bool WasDefeatedToday(string workerId)
         => Context.IsWorldReady && this.GetWorkerEntry(workerId)?.LastDefeatedDay == Game1.Date.TotalDays;
-
-    public bool TryGetCombatHealthToday(string workerId, out int health, out int maxHealth)
-    {
-        WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
-        if (Context.IsWorldReady && entry is not null && entry.LastCombatHealthDay == Game1.Date.TotalDays
-            && entry.CombatMaxHealth > 0 && entry.CombatHealth >= 0)
-        {
-            health = entry.CombatHealth;
-            maxHealth = entry.CombatMaxHealth;
-            return true;
-        }
-        health = maxHealth = 0;
-        return false;
-    }
-
-    public void RecordCombatHealth(string workerId, int health, int maximum)
-    {
-        if (!Context.IsWorldReady || !Context.IsMainPlayer || this.GetWorkerEntry(workerId) is not WorkerRosterEntry entry)
-            return;
-        if (entry.LastCombatHealthDay != Game1.Date.TotalDays || health <= 0)
-            entry.CombatHealthRemainder = 0;
-        entry.CombatHealth = WorkerCombatPolicy.ClampHealth(health, maximum);
-        entry.CombatMaxHealth = maximum;
-        entry.LastCombatHealthDay = Game1.Date.TotalDays;
-    }
 
     public void MarkDefeatedToday(string workerId)
     {
@@ -592,13 +552,13 @@ internal sealed class WorkerShellManager
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         if (entry is null || entry.Profession != WorkerProfession.CombatWorker || !WorkerCombatAreaCatalog.IsValid(area))
         {
-            message = "That combat area is not available for this worker.";
+            message = WorkerText.Get("message.that-combat-area-is-not-available-for", "That combat area is not available for this worker.");
             return false;
         }
         entry.CombatArea = area;
         WorkerTaskPolicy.AssignTask(entry, WorkerTaskKind.Idle, Game1.Date.TotalDays);
         this.PersistRoster();
-        message = $"{entry.DisplayName} will work in {WorkerCombatAreaCatalog.GetLabel(area)}. Choose a new order to begin.";
+        message = WorkerText.Get("message.will-work-in-choose-a-new-order", "{{displayName}} will work in {{area}}. Choose a new order to begin.", ("displayName", entry.DisplayName), ("area", WorkerCombatAreaCatalog.GetLabel(area)));
         return true;
     }
 
@@ -608,14 +568,14 @@ internal sealed class WorkerShellManager
     public void ReportLargeObstacle(string workerId, WorkerTaskKind task, string locationName)
         => this.ReportBlockedRoute(workerId, task, locationName,
             $"I couldn't finish {WorkerTaskPolicy.GetTaskLabel(task).ToLowerInvariant()} in "
-            + $"{WorkerForageAreaCatalog.GetDisplayName(locationName)}. Big trees, logs, or boulders blocked my way. Please clear a path.");
+            + $"{WorkerForageAreaCatalog.GetDisplayName(locationName)}. Big trees, logs, or boulders blocked my way. Please clear a path.", "dialogue.obstacle.large");
 
     public void ReportBlockedRoute(string workerId, WorkerTaskKind task, string locationName)
         => this.ReportBlockedRoute(workerId, task, locationName,
             $"I couldn't finish {(task == WorkerTaskKind.Idle ? "returning home" : WorkerTaskPolicy.GetTaskLabel(task).ToLowerInvariant())} in "
-            + $"{WorkerForageAreaCatalog.GetDisplayName(locationName)}. I couldn't find a clear way home. Please clear a path.");
+            + $"{WorkerForageAreaCatalog.GetDisplayName(locationName)}. I couldn't find a clear way home. Please clear a path.", "dialogue.obstacle.home");
 
-    private void ReportBlockedRoute(string workerId, WorkerTaskKind task, string locationName, string message)
+    private void ReportBlockedRoute(string workerId, WorkerTaskKind task, string locationName, string message, string translationKey)
     {
         if (!Context.IsWorldReady || !Context.IsMainPlayer || this.GetWorkerEntry(workerId) is not WorkerRosterEntry entry)
             return;
@@ -631,6 +591,7 @@ internal sealed class WorkerShellManager
             Task = task,
             LocationName = locationName,
             Message = message,
+            TranslationKey = translationKey,
         };
         this.PersistRoster();
     }
@@ -654,26 +615,26 @@ internal sealed class WorkerShellManager
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         if (entry is null)
         {
-            message = "That worker is no longer employed.";
+            message = WorkerText.Get("message.that-worker-is-no-longer-employed", "That worker is no longer employed.");
             return false;
         }
 
         if (entry.Profession != WorkerProfession.Forager)
         {
-            message = "Only foragers have a forage area.";
+            message = WorkerText.Get("message.only-foragers-have-a-forage-area", "Only foragers have a forage area.");
             return false;
         }
 
         if (!WorkerForageAreaCatalog.IsValidLocation(locationName))
         {
-            message = "That area isn't available for foraging.";
+            message = WorkerText.Get("message.that-area-isn-t-available-for-foraging", "That area isn't available for foraging.");
             return false;
         }
 
         entry.ForageLocationName = locationName;
         WorkerTaskPolicy.AssignTask(entry, WorkerTaskKind.Idle, Game1.Date.TotalDays);
         this.PersistRoster();
-        message = $"{entry.DisplayName} will now work in {WorkerForageAreaCatalog.GetDisplayName(locationName)}. Choose a new order to begin.";
+        message = WorkerText.Get("message.will-now-work-in-choose-a-new", "{{displayName}} will now work in {{locationName}}. Choose a new order to begin.", ("displayName", entry.DisplayName), ("locationName", WorkerForageAreaCatalog.GetDisplayName(locationName)));
         return true;
     }
 
@@ -693,7 +654,7 @@ internal sealed class WorkerShellManager
         if (!WorkerTaskPolicy.IsTaskAllowed(entry.Profession, task))
             return false;
 
-        WorkerTaskPolicy.AssignTask(entry, task, Game1.Date.TotalDays, completedDailyOrder);
+        WorkerTaskPolicy.AssignTask(entry, task, Game1.Date.TotalDays, completedDailyOrder && !entry.Schedule.Enabled);
         this.PersistRoster();
         return true;
     }
@@ -706,6 +667,8 @@ internal sealed class WorkerShellManager
         if (entry.Profession == profession) return true;
         if (!WorkerTaskPolicy.TryChangeProfession(entry, profession, Game1.Date.TotalDays,
             Context.IsMainPlayer, Context.IsWorldReady)) return false;
+        this.TraceScheduleChange(entry, "profession-change", "Clearing timetable for new profession; " + WorkerScheduleTrace.Plan(entry.Schedule));
+        entry.Schedule = new();
         this.RebuildGeneratedSpriteSheet(entry);
         this.PersistRoster();
         return true;
@@ -714,93 +677,6 @@ internal sealed class WorkerShellManager
     public bool CanWorkerWorkToday(string workerId)
     {
         return this.IsFeatureUnlocked && this.GetWorkerEntry(workerId)?.LastPaidDay == Game1.Date.TotalDays;
-    }
-
-    /// <summary>Charge each employee at most once per day, including repeated DayStarted callbacks.</summary>
-    public void ProcessDailyWages(bool retryUnpaid = false)
-    {
-        if (!this.CanManageWorkers(out _))
-        {
-            return;
-        }
-
-        int today = Game1.Date.TotalDays;
-        int unpaidCount = 0;
-        int totalPaid = 0;
-        bool changed = false;
-        foreach (WorkerRosterEntry entry in this.savedWorkers)
-        {
-            changed |= WorkerTaskPolicy.RestoreDailyOrder(entry, today);
-            changed |= ApplyWorkerPerks(entry);
-            changed |= WorkerStaminaPolicy.Observe(entry.Stamina, today, Game1.timeOfDay, recovering: false);
-            if (!WorkerWagePolicy.ShouldAttemptPayment(entry.LastPaidDay, entry.LastWageAttemptDay, today, retryUnpaid))
-            {
-                continue;
-            }
-
-            changed = true;
-            entry.LastWageAttemptDay = today;
-            if (Game1.player.Money < entry.DailyWage)
-            {
-                unpaidCount++;
-                continue;
-            }
-
-            Game1.player.Money -= entry.DailyWage;
-            entry.LastPaidDay = today;
-            totalPaid += entry.DailyWage;
-        }
-
-        if (changed)
-        {
-            this.PersistRoster();
-        }
-
-        if (totalPaid > 0)
-        {
-            this.monitor.Log($"Paid {totalPaid}g in daily worker wages.", LogLevel.Info);
-        }
-
-        if (unpaidCount > 0)
-        {
-            string message = $"{unpaidCount} worker(s) are unpaid. Open Workers to pay today's wages and resume work.";
-            this.monitor.Log(message, LogLevel.Info);
-            Game1.addHUDMessage(new HUDMessage(message, HUDMessage.error_type));
-        }
-    }
-
-    public bool TryPayWorkerForToday(string workerId, out string message)
-    {
-        if (!this.CanManageWorkers(out message))
-        {
-            return false;
-        }
-
-        WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
-        if (entry is null)
-        {
-            message = "That worker is no longer employed.";
-            return false;
-        }
-
-        if (entry.LastPaidDay == Game1.Date.TotalDays)
-        {
-            message = $"{entry.DisplayName} is already paid for today.";
-            return true;
-        }
-
-        if (Game1.player.Money < entry.DailyWage)
-        {
-            message = $"You need {entry.DailyWage}g to pay {entry.DisplayName} for today.";
-            return false;
-        }
-
-        Game1.player.Money -= entry.DailyWage;
-        entry.LastPaidDay = Game1.Date.TotalDays;
-        entry.LastWageAttemptDay = Game1.Date.TotalDays;
-        this.PersistRoster();
-        message = $"Paid {entry.DisplayName} {entry.DailyWage}g for today.";
-        return true;
     }
 
     public void SaveRoster()
@@ -845,7 +721,7 @@ internal sealed class WorkerShellManager
         foreach ((NPC worker, GameLocation location) in this.detachedWorkers)
         {
             if (this.TryGetWorkerId(worker, out string workerId) && this.GetWorkerEntry(workerId) is not null
-                && this.FindWorkerById(workerId) is null)
+                && this.FindWorkerById(workerId, forceDiscovery: true) is null)
             {
                 if (WorkerDungeonTravelManager.IsGeneratedFloor(location) && !WorkerDungeonTravelManager.IsActiveFloor(location))
                     this.TryRecoverInactiveMineWorker(worker);
@@ -1027,55 +903,9 @@ internal sealed class WorkerShellManager
         return true;
     }
 
-    /// <summary>Get safe, ordered farmhouse targets without changing the saved roster.</summary>
-    public IReadOnlyList<WorkerNavigationTarget> GetWorkerReturnTargets(NPC worker, IEnumerable<Point>? reservedIdleTargets = null)
-    {
-        if (!this.TryGetWorkerId(worker, out string workerId))
-        {
-            return Array.Empty<WorkerNavigationTarget>();
-        }
-
-        WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
-        GameLocation? farmhouse = Game1.getLocationFromName(TestWorkerDefinition.LocationName);
-        if (entry is null || farmhouse is null)
-        {
-            return Array.Empty<WorkerNavigationTarget>();
-        }
-
-        HashSet<Point> reservedTiles = new();
-        foreach (WorkerRosterEntry otherEntry in this.savedWorkers)
-        {
-            if (!string.Equals(otherEntry.WorkerId, workerId, StringComparison.OrdinalIgnoreCase))
-            {
-                reservedTiles.Add(new Point(otherEntry.SpawnTileX, otherEntry.SpawnTileY));
-            }
-        }
-
-        if (reservedIdleTargets is not null)
-        {
-            reservedTiles.UnionWith(reservedIdleTargets);
-        }
-
-        HashSet<Point> entranceTiles = this.GetFarmhouseEntranceTiles(farmhouse, worker);
-        List<WorkerNavigationTarget> targets = new();
-        Point savedTile = new(entry.SpawnTileX, entry.SpawnTileY);
-        foreach (Point candidate in this.GetPreferredSpawnCandidates(savedTile, maxRadius: 8))
-        {
-            if (reservedTiles.Contains(candidate)
-                || entranceTiles.Contains(candidate)
-                || !this.IsSpawnTileAvailable(farmhouse, candidate.ToVector2(), worker))
-            {
-                continue;
-            }
-
-            targets.Add(new WorkerNavigationTarget(
-                TestWorkerDefinition.LocationName,
-                candidate,
-                TestWorkerDefinition.FacingDirection));
-        }
-
-        return targets;
-    }
+    /// <summary>All return paths share the same cabin-first, reserved sleeping destination.</summary>
+    public IReadOnlyList<WorkerNavigationTarget> GetWorkerReturnTargets(NPC worker, IEnumerable<WorkerNavigationTarget>? reservedIdleTargets = null)
+        => this.GetRestTargets(worker, reservedIdleTargets);
 
     public IReadOnlyList<WorkerSummarySnapshot> GetWorkerSummaries()
     {
@@ -1138,11 +968,14 @@ internal sealed class WorkerShellManager
 
     public void Reset()
     {
+        this.pendingWageNotices.Clear();
+        this.restGeometry.Clear();
         this.notices.Clear();
         this.savedWorkers.Clear();
         this.detachedWorkers.Clear();
         this.clientAppearanceWorkers.Clear();
         this.runtimeWorkers.Clear();
+        this.nextStaleRecoveryTicks.Clear();
         this.lastMirrorPayload = null;
         this.nextWorkerNumber = 1;
         this.DisposeAllGeneratedSpriteSheets();
@@ -1162,6 +995,9 @@ internal sealed class WorkerShellManager
                 HarvestDestination = rosterData.HarvestDestination?.Clone(),
                 Workers = entries,
             });
+            if (Context.IsMainPlayer)
+                foreach (var entry in entries.Where(e => e.Schedule.Enabled || e.Schedule.Jobs.Count > 0))
+                    this.TraceScheduleChange(entry, "loaded", WorkerScheduleTrace.Plan(entry.Schedule));
             this.nextWorkerNumber = Math.Max(Math.Max(1, rosterData.NextWorkerNumber), this.GetNextWorkerNumber(entries));
             this.helper.Data.WriteSaveData<WorkerAppearanceData>(this.legacyAppearanceSaveDataKey, null);
             return entries;
@@ -1216,14 +1052,14 @@ internal sealed class WorkerShellManager
             WorkerRosterEntry normalized = entry.Clone();
             normalized.Experience = entry.Experience?.Clone() ?? new WorkerSkillExperience();
             normalized.Stamina = entry.Stamina?.Clone() ?? new();
-            ApplyWorkerPerks(normalized);
-            WorkerStaminaPolicy.Observe(normalized.Stamina, Game1.Date.TotalDays, Game1.timeOfDay, recovering: false);
-            // Loading establishes a fresh clock baseline; offline/menu time earns no recovery.
-            normalized.Stamina.LastObservedMinute = WorkerStaminaPolicy.Minute(Game1.timeOfDay);
             normalized.WorkerId = workerId;
             normalized.DisplayName = string.IsNullOrWhiteSpace(entry.DisplayName)
                 ? $"Worker {normalizedEntries.Count + 1}"
                 : entry.DisplayName.Trim();
+            this.ApplyWorkerPerks(normalized);
+            WorkerStaminaPolicy.Observe(normalized.Stamina, Game1.Date.TotalDays, Game1.timeOfDay, recovering: false);
+            // Loading establishes a fresh clock baseline; offline/menu time earns no recovery.
+            normalized.Stamina.LastObservedMinute = WorkerStaminaPolicy.Minute(Game1.timeOfDay);
             if (!Enum.IsDefined(typeof(WorkerTaskKind), normalized.AssignedTask))
             {
                 normalized.AssignedTask = WorkerTaskKind.Idle;
@@ -1236,8 +1072,12 @@ internal sealed class WorkerShellManager
             {
                 normalized.AssignedTask = WorkerTaskKind.Idle;
             }
+            int savedScheduleJobs = entry.Schedule?.Jobs?.Count ?? 0;
+            normalized.Schedule = WorkerSchedulePolicy.Normalize(normalized.Schedule, normalized.Profession, Game1.Date.TotalDays);
+            if (Context.IsMainPlayer && savedScheduleJobs != normalized.Schedule.Jobs.Count)
+                this.TraceScheduleChange(normalized, "normalized", $"savedJobs={savedScheduleJobs}; retainedJobs={normalized.Schedule.Jobs.Count}; invalid/overlapping/role-incompatible entries removed");
             WorkerTaskPolicy.NormalizeCompletedOrder(normalized, Game1.Date.TotalDays);
-            if (Context.IsMainPlayer)
+            if (Context.IsMainPlayer && !normalized.Schedule.Enabled)
                 WorkerTaskPolicy.RestoreDailyOrder(normalized, Game1.Date.TotalDays);
             if (!WorkerForageAreaCatalog.IsValidLocation(normalized.ForageLocationName)
                 && !WorkerSveIntegration.IsKnownArea(normalized.ForageLocationName))
@@ -1261,9 +1101,10 @@ internal sealed class WorkerShellManager
                 ? normalized.Exploration.LastObservedMinute : -1;
             normalized.Exploration.CompletedRuns = Math.Clamp(normalized.Exploration.CompletedRuns, 0, WorkerExplorationPolicy.MaximumRunsPerDay);
             normalized.LastDefeatedDay = Math.Clamp(normalized.LastDefeatedDay, -1, Game1.Date.TotalDays);
+            normalized.LastInjuredDay = Math.Clamp(normalized.LastInjuredDay, -1, Game1.Date.TotalDays);
 
-            // Employment prices aren't save-editable contracts yet; normalize corrupt/older values.
-            normalized.DailyWage = WorkerEmploymentTerms.DailyWage;
+            // Host perk synchronization derives the rate; clients retain the mirrored host contract.
+            normalized.DailyWage = Math.Max(WorkerEmploymentTerms.DailyWage, normalized.DailyWage);
             if (migrateEmployment)
             {
                 normalized.LastPaidDay = Game1.Date.TotalDays;
@@ -1285,7 +1126,7 @@ internal sealed class WorkerShellManager
     {
         if (!Context.IsWorldReady || !Context.IsMainPlayer || this.GetWorkerEntry(workerId) is not { } entry) return;
         if (this.notices.ObserveRuntime(workerId, idle))
-            Game1.addHUDMessage(new HUDMessage($"{entry.DisplayName} has gone idle.", 3500f) { noIcon = true });
+            Game1.addHUDMessage(new HUDMessage(WorkerText.Get("message.has-gone-idle", "{{displayName}} has gone idle.", ("displayName", entry.DisplayName)), 3500f) { noIcon = true });
     }
 
     private void NotifyIdleTransitions()
@@ -1293,7 +1134,7 @@ internal sealed class WorkerShellManager
         this.notices.Retain(this.savedWorkers.Select(entry => entry.WorkerId));
         foreach (var entry in this.savedWorkers)
             if (this.notices.Observe(entry.WorkerId, entry.AssignedTask))
-                Game1.addHUDMessage(new HUDMessage($"{entry.DisplayName} has gone idle.", 3500f) { noIcon = true });
+                Game1.addHUDMessage(new HUDMessage(WorkerText.Get("message.has-gone-idle", "{{displayName}} has gone idle.", ("displayName", entry.DisplayName)), 3500f) { noIcon = true });
     }
 
     private void PersistRoster()
@@ -1314,13 +1155,13 @@ internal sealed class WorkerShellManager
     {
         if (!Context.IsWorldReady)
         {
-            message = "Load a save before managing workers.";
+            message = WorkerText.Get("message.load-a-save-before-managing-workers", "Load a save before managing workers.");
             return false;
         }
 
         if (!Context.IsMainPlayer)
         {
-            message = "Only the farm host can hire, pay, dismiss, assign, or choose worker storage.";
+            message = WorkerText.Get("message.only-the-farm-host-can-hire-pay", "Only the farm host can hire, pay, dismiss, assign, or choose worker storage.");
             return false;
         }
 
@@ -1353,7 +1194,7 @@ internal sealed class WorkerShellManager
 
     private NPC? EnsureWorkerPresent(WorkerRosterEntry entry, bool respawnAtSpawn)
     {
-        if (!this.IsFeatureUnlocked) return null;
+        if (!this.IsFeatureUnlocked || this.detachedWorkers.Any(item => this.IsManagedWorker(item.Worker, entry.WorkerId))) return null;
         GameLocation? targetLocation = Game1.getLocationFromName(TestWorkerDefinition.LocationName);
         if (targetLocation is null)
         {
@@ -1364,50 +1205,33 @@ internal sealed class WorkerShellManager
         this.EnsureGeneratedSpriteSheet(entry);
 
         Point spawnTile = new(entry.SpawnTileX, entry.SpawnTileY);
-        NPC? worker = this.FindWorkerById(entry.WorkerId);
+        NPC? worker = this.FindWorkerById(entry.WorkerId, forceDiscovery: true);
+        HashSet<Point> reachable = this.GetReachableHomeTiles(targetLocation);
+        if (!reachable.Contains(spawnTile) || !this.IsSpawnTileAvailable(targetLocation, spawnTile.ToVector2(), worker))
+        {
+            if (!this.TryFindNextAvailableSpawnTile(targetLocation, entry.WorkerId, out Point replacement, worker))
+            {
+                this.monitor.Log($"No exit-connected farmhouse floor is available for {entry.DisplayName}; clear space near the entrance.", LogLevel.Trace);
+                return worker;
+            }
+            spawnTile = replacement;
+            entry.SpawnTileX = replacement.X;
+            entry.SpawnTileY = replacement.Y;
+            this.PersistRoster();
+        }
         if (worker is null)
         {
-            if (!this.IsSpawnTileAvailable(targetLocation, spawnTile.ToVector2(), workerToIgnore: null))
-            {
-                if (!this.TryFindNextAvailableSpawnTile(targetLocation, entry.WorkerId, out Point alternateSpawnTile))
-                {
-                    this.monitor.Log($"No clear farmhouse tile is available for {entry.DisplayName}; clear floor space and reopen Workers.", LogLevel.Trace);
-                    return null;
-                }
-
-                entry.SpawnTileX = alternateSpawnTile.X;
-                entry.SpawnTileY = alternateSpawnTile.Y;
-                spawnTile = alternateSpawnTile;
-                this.PersistRoster();
-            }
-
             worker = this.CreateWorkerShell(entry, targetLocation, spawnTile.ToVector2());
             targetLocation.addCharacter(worker);
             this.runtimeWorkers[entry.WorkerId] = worker;
             return worker;
         }
 
-        if (!respawnAtSpawn)
-        {
+        bool strandedAtHome = worker.currentLocation == targetLocation && !reachable.Contains(worker.TilePoint);
+        if (!respawnAtSpawn && !strandedAtHome)
             return worker;
-        }
-
-        bool canUseSpawnTile = this.IsSpawnTileAvailable(
-            targetLocation,
-            spawnTile.ToVector2(),
-            worker.currentLocation == targetLocation ? worker : null);
-        if (!canUseSpawnTile)
-        {
-            if (!this.TryFindNextAvailableSpawnTile(targetLocation, entry.WorkerId, out Point alternateTile))
-            {
-                return worker;
-            }
-
-            spawnTile = alternateTile;
-            entry.SpawnTileX = spawnTile.X;
-            entry.SpawnTileY = spawnTile.Y;
-            this.PersistRoster();
-        }
+        if (strandedAtHome)
+            this.monitor.Log($"Recovered {entry.DisplayName} from invalid farmhouse tile {worker.TilePoint} to {spawnTile}.", LogLevel.Info);
 
         if (worker.currentLocation != targetLocation)
         {
@@ -1477,29 +1301,19 @@ internal sealed class WorkerShellManager
         }
     }
 
-    private NPC? FindWorkerById(string workerId, bool recoverStale = true)
+    private NPC? FindWorkerById(string workerId, bool recoverStale = true, bool forceDiscovery = false)
     {
-        NPC? found = null;
-        Utility.ForEachLocation(location =>
-        {
-            foreach (NPC npc in location.characters)
-            {
-                if (this.IsManagedWorker(npc, workerId))
-                {
-                    found = npc;
-                    return false;
-                }
-            }
-
-            return true;
-        }, includeGenerated: true);
-        if (found is not null)
-        {
-            this.runtimeWorkers[workerId] = found;
-            return found;
-        }
+        NPC? found = this.runtimeWorkers.Find(workerId, Game1.ticks,
+            npc => this.IsManagedWorker(npc, workerId)
+                && !this.detachedWorkers.Any(item => item.Worker == npc)
+                && npc.currentLocation?.characters.Contains(npc) == true
+                && (!WorkerDungeonTravelManager.IsGeneratedFloor(npc.currentLocation)
+                    || WorkerDungeonTravelManager.IsActiveFloor(npc.currentLocation)),
+            this.DiscoverWorkerShells, forceDiscovery);
+        if (found is not null) return found;
 
         if (!Context.IsMainPlayer || !this.runtimeWorkers.TryGetValue(workerId, out NPC? cached)
+            || cached is null || !this.IsManagedWorker(cached, workerId)
             || this.detachedWorkers.Any(item => item.Worker == cached))
             return null;
 
@@ -1509,9 +1323,35 @@ internal sealed class WorkerShellManager
         bool onGeneratedFloor = WorkerDungeonTravelManager.IsGeneratedFloor(cached.currentLocation);
         bool floorIsActive = WorkerDungeonTravelManager.IsActiveFloor(cached.currentLocation);
         bool attachedToLocation = cached.currentLocation?.characters.Contains(cached) == true;
-        if (recoverStale && WorkerShellLifecyclePolicy.ShouldRecoverCachedWorker(onGeneratedFloor, floorIsActive, attachedToLocation))
+        if (recoverStale && WorkerShellLifecyclePolicy.ShouldRecoverCachedWorker(onGeneratedFloor, floorIsActive, attachedToLocation)
+            && (!this.nextStaleRecoveryTicks.TryGetValue(workerId, out int nextRecovery) || Game1.ticks >= nextRecovery))
+        {
+            this.nextStaleRecoveryTicks[workerId] = Game1.ticks + 60;
+            // A replacement shell may have arrived during the discovery cooldown.
+            // Look for it before reviving an old reference, preventing duplicate workers.
+            NPC? replacement = this.runtimeWorkers.Find(workerId, Game1.ticks,
+                npc => this.IsManagedWorker(npc, workerId)
+                    && !this.detachedWorkers.Any(item => item.Worker == npc)
+                    && npc.currentLocation?.characters.Contains(npc) == true
+                    && (!WorkerDungeonTravelManager.IsGeneratedFloor(npc.currentLocation)
+                        || WorkerDungeonTravelManager.IsActiveFloor(npc.currentLocation)),
+                this.DiscoverWorkerShells, forceDiscovery: true);
+            if (replacement is not null) return replacement;
             this.TryRecoverInactiveMineWorker(cached);
+        }
         return cached;
+    }
+
+    private IEnumerable<KeyValuePair<string, NPC>> DiscoverWorkerShells()
+    {
+        List<KeyValuePair<string, NPC>> found = new();
+        Utility.ForEachLocation(location =>
+        {
+            foreach (NPC npc in location.characters)
+                if (this.TryGetWorkerId(npc, out string id)) found.Add(new(id, npc));
+            return true;
+        }, includeGenerated: true);
+        return found;
     }
 
     private bool TryRecoverInactiveMineWorker(NPC worker)
@@ -1574,9 +1414,15 @@ internal sealed class WorkerShellManager
             return true;
         }, includeGenerated: true);
         if (workerId is null)
+        {
             this.runtimeWorkers.Clear();
+            this.nextStaleRecoveryTicks.Clear();
+        }
         else
+        {
             this.runtimeWorkers.Remove(workerId);
+            this.nextStaleRecoveryTicks.Remove(workerId);
+        }
         return removedAny;
     }
 
@@ -1814,7 +1660,7 @@ internal sealed class WorkerShellManager
             : $"{TestWorkerDefinition.InternalName}.{workerId}";
     }
 
-    private bool TryFindNextAvailableSpawnTile(GameLocation location, string? reservedWorkerId, out Point spawnTile)
+    private bool TryFindNextAvailableSpawnTile(GameLocation location, string? reservedWorkerId, out Point spawnTile, NPC? workerToIgnore = null)
     {
         HashSet<Point> reservedTiles = new();
         foreach (WorkerRosterEntry entry in this.savedWorkers)
@@ -1827,15 +1673,17 @@ internal sealed class WorkerShellManager
             reservedTiles.Add(new Point(entry.SpawnTileX, entry.SpawnTileY));
         }
 
-        Point origin = TestWorkerDefinition.SpawnTile;
-        foreach (Point candidate in this.GetPreferredSpawnCandidates(origin, maxRadius: 8))
+        Point origin = location is FarmHouse house ? house.getEntryLocation() : Point.Zero;
+        foreach (Point candidate in this.GetReachableHomeTiles(location)
+            .OrderBy(tile => Math.Abs(tile.X - origin.X) + Math.Abs(tile.Y - origin.Y))
+            .ThenBy(tile => tile.Y).ThenBy(tile => tile.X))
         {
             if (reservedTiles.Contains(candidate))
             {
                 continue;
             }
 
-            if (this.IsSpawnTileAvailable(location, candidate.ToVector2(), workerToIgnore: null))
+            if (this.IsSpawnTileAvailable(location, candidate.ToVector2(), workerToIgnore))
             {
                 spawnTile = candidate;
                 return true;
@@ -1844,46 +1692,6 @@ internal sealed class WorkerShellManager
 
         spawnTile = Point.Zero;
         return false;
-    }
-
-    private IEnumerable<Point> GetPreferredSpawnCandidates(Point origin, int maxRadius)
-    {
-        yield return origin;
-
-        for (int radius = 1; radius <= maxRadius; radius++)
-        {
-            foreach (int yOffset in this.GetPreferredAxisOffsets(radius, preferPositiveFirst: true))
-            {
-                foreach (int xOffset in this.GetPreferredAxisOffsets(radius, preferPositiveFirst: false))
-                {
-                    if (Math.Max(Math.Abs(xOffset), Math.Abs(yOffset)) != radius)
-                    {
-                        continue;
-                    }
-
-                    yield return new Point(origin.X + xOffset, origin.Y + yOffset);
-                }
-            }
-        }
-    }
-
-    private IEnumerable<int> GetPreferredAxisOffsets(int radius, bool preferPositiveFirst)
-    {
-        yield return 0;
-
-        for (int offset = 1; offset <= radius; offset++)
-        {
-            if (preferPositiveFirst)
-            {
-                yield return offset;
-                yield return -offset;
-            }
-            else
-            {
-                yield return -offset;
-                yield return offset;
-            }
-        }
     }
 
     private HashSet<Point> GetFarmhouseEntranceTiles(GameLocation farmhouse, NPC worker)
@@ -1941,20 +1749,41 @@ internal sealed class WorkerShellManager
         }
     }
 
+    /// <summary>Use the active layout's entrance, including upgrade and custom EntryLocation changes.</summary>
+    private HashSet<Point> GetReachableHomeTiles(GameLocation location)
+    {
+        if (location is not FarmHouse house || location.map?.GetLayer("Back") is not { } back)
+            return new();
+        return WorkerHomePlacementPolicy.Reachable(back.LayerWidth, back.LayerHeight, house.getEntryLocation(),
+            tile => this.IsHomeFloorClear(location, tile));
+    }
+
+    private bool IsHomeFloorClear(GameLocation location, Point tile)
+    {
+        var back = location.map?.GetLayer("Back");
+        // Native passability accepts empty Back tiles: bounds/collision alone allow the void.
+        return back is not null && tile.X >= 0 && tile.Y >= 0 && tile.X < back.LayerWidth && tile.Y < back.LayerHeight
+            && back.Tiles[tile.X, tile.Y] is not null
+            && !location.IsTileBlockedBy(tile.ToVector2(), CollisionMask.All & ~(CollisionMask.Characters | CollisionMask.Farmers),
+                CollisionMask.All & ~CollisionMask.Farmers, useFarmerTile: true);
+    }
+
     private bool IsSpawnTileAvailable(GameLocation location, Vector2 spawnTile, NPC? workerToIgnore)
     {
-        if (!location.isTileOnMap(spawnTile))
-        {
+        if (!this.IsHomeFloorClear(location, spawnTile.ToPoint()))
             return false;
-        }
-
-        if (location.IsTileBlockedBy(spawnTile, CollisionMask.All & ~CollisionMask.Characters,
-            CollisionMask.All & ~CollisionMask.Farmers, useFarmerTile: true))
+        Point tile = spawnTile.ToPoint();
+        if (location is FarmHouse house
+            && (Math.Abs(tile.X - house.getEntryLocation().X) + Math.Abs(tile.Y - house.getEntryLocation().Y) <= 1
+                || location.warps.Any(warp => Math.Abs(warp.X - tile.X) + Math.Abs(warp.Y - tile.Y) <= 1)
+                || location.doesTileHaveProperty(tile.X, tile.Y, "TouchAction", "Back") is not null))
         {
             return false;
         }
 
         Rectangle tileBounds = new((int)spawnTile.X * Game1.tileSize, (int)spawnTile.Y * Game1.tileSize, Game1.tileSize, Game1.tileSize);
+        if (location.farmers.Any(farmer => farmer.GetBoundingBox().Intersects(tileBounds)))
+            return false;
         foreach (NPC occupant in location.characters)
         {
             if (occupant != workerToIgnore && !occupant.IsInvisible && occupant.GetBoundingBox().Intersects(tileBounds))

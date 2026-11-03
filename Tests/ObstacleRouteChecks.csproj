@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="ObstacleRouteChecks.cs" />
+    <Compile Include="ObstacleRouteRosterStub.cs" />
     <Compile Include="../Workers/Navigation/WorkerReturnFallbackPolicy.cs" Link="WorkerReturnFallbackPolicy.cs" />
     <Compile Include="../Workers/Navigation/WorkerObstacleRoutePlanner.cs" Link="WorkerObstacleRoutePlanner.cs" />
     <Compile Include="../Workers/Navigation/WorkerObstacleToolProgressPolicy.cs" Link="WorkerObstacleToolProgressPolicy.cs" />

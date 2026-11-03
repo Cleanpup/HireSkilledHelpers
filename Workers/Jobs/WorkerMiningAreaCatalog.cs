@@ -9,15 +9,15 @@ internal static class WorkerMiningAreaCatalog
     public static string? AccessReason(string area)
     {
         if (!Context.IsWorldReady || !WorkerMiningPolicy.IsValid(area))
-            return "That mining area is unavailable";
+            return WorkerText.Get("access.that-mining-area-is-unavailable", "That mining area is unavailable");
         if (area == WorkerMiningPolicy.Quarry
             && !Utility.doesMasterPlayerHaveMailReceivedButNotMailForTomorrow("ccCraftsRoom"))
-            return "Repair the quarry bridge before sending a Miner there";
+            return WorkerText.Get("access.repair-the-quarry-bridge-before-sending-a-miner-there", "Repair the quarry bridge before sending a Miner there");
         if (WorkerMiningPolicy.IsDungeon(area)
-            && WorkerExplorationManager.AccessReason(area) is string reason)
-            return reason.Replace("exploring", "mining", StringComparison.Ordinal);
+            && WorkerExplorationManager.AccessReason(area, mining: true) is string reason)
+            return reason;
         return Game1.getLocationFromName(WorkerMiningPolicy.GetLocationName(area)) is not null
-            ? null : "That mining location is unavailable";
+            ? null : WorkerText.Get("access.that-mining-location-is-unavailable", "That mining location is unavailable");
     }
 
     public static bool HasMineExit(GameLocation location)

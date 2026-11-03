@@ -2,4 +2,7 @@
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'ObstacleRouteChecks' Or '$(MSBuildProjectName)' == 'FishingChecks' Or '$(MSBuildProjectName)' == 'WorkerExperienceTests'">
     <BaseIntermediateOutputPath>obj/$(MSBuildProjectName)/</BaseIntermediateOutputPath>
   </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../Workers/Localization/WorkerText.cs" Link="WorkerText.cs" />
+  </ItemGroup>
 </Project>

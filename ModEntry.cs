@@ -22,6 +22,11 @@ internal sealed class ModEntry : Mod
 
     public override void Entry(IModHelper helper)
     {
+        WorkerText.Initialize(key =>
+        {
+            Translation text = helper.Translation.Get(key);
+            return text.HasValue() ? text.ToString() : null;
+        });
         this.config = helper.ReadConfig<ModConfig>();
         this.workerAccess = new WorkerAccessManager(helper, this.ModManifest, this.Monitor, this.config.BypassWorkerUnlockEvent);
         this.workerPermitEvent = new WorkerPermitEventManager(helper, this.Monitor,
@@ -35,6 +40,7 @@ internal sealed class ModEntry : Mod
         this.workerBehaviorManager.RegisterCombatAnimations(harmony);
         this.workerDialogueManager.Register(harmony);
         WorkerExperienceSuppression.Register(harmony);
+        WorkerChopEffectPatch.Register(harmony);
         this.workerCustomizationManager = new WorkerCustomizationManager(this.Monitor, this.workerShellManager, this.workerBehaviorManager);
         this.workerControlMenuController = new WorkerControlMenuController(helper.Input, this.workerShellManager, this.workerCustomizationManager, this.workerBehaviorManager, () => this.config.OpenBusinessMenuKey);
 
@@ -81,13 +87,13 @@ internal sealed class ModEntry : Mod
             });
             menu.AddKeybind(this.ModManifest, getValue: () => this.config.OpenBusinessMenuKey,
                 setValue: value => this.config.OpenBusinessMenuKey = value,
-                name: () => "Open business menu",
-                tooltip: () => "Choose the key or controller button that opens and closes the business menu. Default: B.",
+                name: () => WorkerText.Get("config.open-business-menu", "Open business menu"),
+                tooltip: () => WorkerText.Get("config.choose-the-key-or-controller-button-that", "Choose the key or controller button that opens and closes the business menu. Default: B."),
                 fieldId: "OpenBusinessMenuKey");
             menu.AddBoolOption(this.ModManifest, getValue: () => this.config.BypassWorkerUnlockEvent,
                 setValue: value => this.config.BypassWorkerUnlockEvent = value,
-                name: () => "Skip farmhand permission event",
-                tooltip: () => "Enable Farm Crew immediately without waiting for Lewis's Spring 8 visit. The host's setting applies to the whole farm. Turning this off requires the visit unless this farm has already completed it.",
+                name: () => WorkerText.Get("config.skip-farmhand-permission-event", "Skip farmhand permission event"),
+                tooltip: () => WorkerText.Get("config.enable-farm-crew-immediately-without-waiting-for", "Enable Farm Crew immediately without waiting for Lewis's Spring 8 visit. The host's setting applies to the whole farm. Turning this off requires the visit unless this farm has already completed it."),
                 fieldId: "BypassWorkerUnlockEvent");
         }
         catch (Exception ex)
@@ -151,6 +157,7 @@ internal sealed class ModEntry : Mod
         if (!Context.IsWorldReady) return;
         this.workerAccess.Synchronize();
         this.workerPermitEvent.Update();
+        this.workerShellManager.ShowPendingWageNotices();
         bool unlocked = this.workerAccess.IsUnlocked;
         bool changed = unlocked != this.workerFeaturesActive;
         if (changed && Context.IsMainPlayer)

@@ -38,10 +38,24 @@ namespace StardewModdingAPI
 }
 namespace StardewValley
 {
-    internal sealed class Farmer { public HashSet<string> eventsSeen { get; } = new(); }
+    internal sealed class Farmer { public int Money; public HashSet<string> eventsSeen { get; } = new(); }
     internal sealed class Farm { public Dictionary<string, string> modData { get; } = new(); }
+    internal sealed class WageTestDate { public int TotalDays = 100; }
+    internal sealed class HUDMessage
+    {
+        public const int error_type = 3;
+        public string message; public bool noIcon;
+        public HUDMessage(string message, float duration) => this.message = message;
+        public HUDMessage(string message, int type) => this.message = message;
+    }
     internal static class Game1
     {
+        public static Farmer player = new();
+        public static WageTestDate Date = new();
+        public static int timeOfDay = 600;
+        public static object? activeClickableMenu;
+        public static List<HUDMessage> hudMessages = new();
+        public static void addHUDMessage(HUDMessage message) => hudMessages.Add(message);
         public static object? CurrentEvent { get; set; }
         public static bool eventUp;
         public static bool eventOver;

@@ -18,11 +18,11 @@ internal static class WorkerCombatAreaCatalog
 
     public static string GetLabel(string? area) => area switch
     {
-        Farm => "Farm",
-        Mines => "Mines",
-        SkullCavern => "Skull Cavern",
-        IslandFarm => "Ginger Island farm",
-        VolcanoEntrance => "Near Volcano entrance",
-        _ => "Unknown area",
+        Farm => WorkerText.Get("area.farm", "Farm"),
+        Mines => WorkerText.Get("area.mines", "Mines"),
+        SkullCavern => WorkerText.Get("area.skull-cavern", "Skull Cavern"),
+        IslandFarm => WorkerText.Get("area.ginger-island-farm", "Ginger Island farm"),
+        VolcanoEntrance => WorkerText.Get("area.near-volcano-entrance", "Near Volcano entrance"),
+        _ => WorkerText.Get("area.unknown-area", "Unknown area"),
     };
 }

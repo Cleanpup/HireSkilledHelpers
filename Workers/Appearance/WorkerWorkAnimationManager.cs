@@ -77,10 +77,9 @@ internal sealed class WorkerWorkAnimationManager
     public bool IsActive(NPC worker) => this.active.TryGetValue(worker, out Work? work)
         && work.Elapsed + .001 < WorkerWorkAnimationPolicy.DurationMilliseconds;
 
-    public void Update()
+    public void Update(IReadOnlySet<NPC> present)
     {
         if (!Context.IsWorldReady) return;
-        HashSet<NPC> present = this.shell.GetSpawnedWorkers(recoverStale: false).ToHashSet();
         foreach (NPC worker in this.active.Keys.Where(worker => !present.Contains(worker)).ToArray()) this.Stop(worker);
         bool passing = Game1.shouldTimePass() && Game1.activeClickableMenu is null && Game1.CurrentEvent is null;
         if (!Context.IsMainPlayer)

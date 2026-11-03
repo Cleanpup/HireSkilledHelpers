@@ -39,7 +39,7 @@ internal sealed class WorkerCustomizationManager
 
         WorkerAppearanceData appearance = this.workerShellManager.GetSavedWorkerAppearance() ?? WorkerAppearanceData.CreateDefault();
         Game1.activeClickableMenu = new WorkerAppearanceMenu(appearance, WorkerProfession.Farmer,
-            this.workerShellManager.GetSuggestedWorkerName(), this.SaveCustomization, onClosed, "Hire Worker");
+            this.workerShellManager.GetSuggestedWorkerName(), this.SaveCustomization, onClosed, WorkerText.Get("message.hire-worker", "Hire Worker"));
         this.monitor.Log($"Hiring costs {WorkerEmploymentTerms.HiringCost}g including today's wages, then {WorkerEmploymentTerms.DailyWage}g per day. Cancel to leave without hiring.", LogLevel.Info);
     }
 
@@ -66,7 +66,7 @@ internal sealed class WorkerCustomizationManager
 
         if (!Context.IsMainPlayer)
         {
-            string message = "Only the farm host can hire workers.";
+            string message = WorkerText.Get("message.only-the-farm-host-can-hire-workers", "Only the farm host can hire workers.");
             this.monitor.Log(message, LogLevel.Info);
             Game1.addHUDMessage(new HUDMessage(message, HUDMessage.error_type));
             return false;

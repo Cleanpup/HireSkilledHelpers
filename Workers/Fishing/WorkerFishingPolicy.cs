@@ -3,10 +3,10 @@ namespace HireSkilledHelpers.Workers;
 internal static class WorkerFishingPolicy
 {
     public const int MinutesPerCatch = 30;
-    // The fastest perk permits 72 attempts over 18 hours; elapsed time still gates every payout.
+    // Retain the legacy save cap; the shared 22:00 curfew and elapsed time gate new payouts.
     public const int MaximumAttemptsPerDay = 72;
-    public static bool IsWithinWorkHours(int time) => time >= 600 && time < 2400;
-    public static int WorkMinute(int time) => Math.Clamp(time / 100 * 60 + time % 100, 360, 1440);
+    public static bool IsWithinWorkHours(int time) => time >= 600 && time < 2200;
+    public static int WorkMinute(int time) => Math.Clamp(time / 100 * 60 + time % 100, 360, 1320);
 
     public static void Normalize(WorkerFishingProgress progress, int day)
     {

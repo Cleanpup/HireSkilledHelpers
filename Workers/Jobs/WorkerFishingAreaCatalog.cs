@@ -12,10 +12,10 @@ internal static class WorkerFishingAreaCatalog
     public static bool IsValid(string area) => Areas.Contains(area);
     public static string Label(string area) => area switch
     {
-        Farm => "Your farm", Forest => "Cindersap Forest", Mountain => "Mountain", Town => "Town", Beach => "Beach",
-        Island => "Ginger Island beach",
-        WorkerSveIntegration.ForestWest => "Forest West", WorkerSveIntegration.ShearwaterBridge => "Shearwater Bridge",
-        _ => "Unknown area",
+        Farm => WorkerText.Get("area.your-farm", "Your farm"), Forest => WorkerText.Get("area.cindersap-forest", "Cindersap Forest"), Mountain => WorkerText.Get("area.mountain", "Mountain"), Town => WorkerText.Get("area.town", "Town"), Beach => WorkerText.Get("area.beach", "Beach"),
+        Island => WorkerText.Get("area.ginger-island-beach", "Ginger Island beach"),
+        WorkerSveIntegration.ForestWest => WorkerText.Get("area.forest-west", "Forest West"), WorkerSveIntegration.ShearwaterBridge => WorkerText.Get("area.shearwater-bridge", "Shearwater Bridge"),
+        _ => WorkerText.Get("area.unknown-area", "Unknown area"),
     };
     public static Point Anchor(string area) => area switch
     {
@@ -23,8 +23,8 @@ internal static class WorkerFishingAreaCatalog
         Island => new(19, 35), _ => Point.Zero,
     };
     public static string? AccessReason(string area) => WorkerSveIntegration.IsKnownArea(area) && !WorkerSveIntegration.IsAvailable(area)
-        ? "This area requires SVE and its map to be available"
-        : !IsValid(area) ? "Unknown fishing area"
+        ? WorkerText.Get("area.this-area-requires-sve-and-its-map", "This area requires SVE and its map to be available")
+        : !IsValid(area) ? WorkerText.Get("area.unknown-fishing-area", "Unknown fishing area")
         : area == Island && !Game1.MasterPlayer.hasOrWillReceiveMail("willyBoatFixed")
-            ? "Repair Willy's boat before fishing on Ginger Island" : null;
+            ? WorkerText.Get("area.repair-willy-s-boat-before-fishing-on", "Repair Willy's boat before fishing on Ginger Island") : null;
 }

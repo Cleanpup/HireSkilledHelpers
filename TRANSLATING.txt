@@ -1,0 +1,59 @@
+Hire Skilled Helpers — translations
+
+English fallback: i18n/default.json
+Standard language catalogs:
+  fr.json — French
+  de.json — German
+  es.json — Spanish
+  pt.json — Brazilian Portuguese
+  it.json — Italian
+  hu.json — Hungarian
+  tr.json — Turkish
+  ru.json — Russian
+  zh.json — Simplified Chinese
+  ja.json — Japanese
+  ko.json — Korean
+
+These match the eleven non-English options in Stardew's native language menu.
+SMAPI can also load custom language packs using that pack's LanguageCode;
+those additional community languages are outside the bundled standard set.
+
+Copy default.json to the SMAPI language code (for example de.json or es.json).
+Keep each JSON key unchanged; translate only its value. Save as UTF-8.
+Keep {{namedTokens}} unchanged, including their spelling and double braces.
+Tokens may be moved to fit the grammar. Do not translate IDs, command names,
+item IDs, worker names, or location IDs in code or saved data.
+
+The game language selects the translation automatically. Missing entries fall
+back to default.json, then to the original English text in code. No translation
+framework or extra dependency is required. Open menus again after changing
+language; cached worker dialogue may require a restart after reload_i18n.
+
+Dialogue entries retain their existing public WorkerDialogue asset keys and
+selection order. Content Patcher edits of that asset remain supported.
+Event entries contain only Lewis's speech: retain @, $h, #$b# and other native
+dialogue markup. Event commands, event identity, coordinates and timing are
+not translated. Avoid literal double quotes, slashes and line breaks in event
+speech; the mod safely substitutes typographic equivalents before insertion.
+
+Diagnostic SMAPI logs and console syntax stay in English for troubleshooting.
+Player-facing messages, menu/config labels, profession/task/skill/area names,
+perks, worker conversations and permit speech are translatable. Existing chosen
+worker names are player data and stay as saved. Saved obstacle reports carry an
+optional text key so each player can see new reports in their own language;
+legacy reports retain their original message as a fallback.
+
+To test a catalog, select its language in Stardew Valley and reopen the worker menu.
+Check compact and large menus, hiring/name entry, wages and confirmations,
+all five skills and perks, coloured chest selection, worker dialogue and Lewis's
+visit. Compare a gameplay session in English and the selected language: jobs, gates, skill
+bonuses, stamina, wages, items, navigation and saves must behave identically.
+
+Translations are written with the mod's gameplay context. French has been checked
+in-game by the user. New catalogs must pass coverage, placeholder, number, event
+markup and policy-equivalence checks; fluent-player wording review and compact-menu
+layout checks remain useful for each locale. Keep shared nouns consistent across
+menu labels, tooltips, perks and conversations.
+
+Complete standard-set validation:
+~/.dotnet/dotnet run --project Tests/TranslationChecks/TranslationChecks.csproj -- /path/to/HireSkilledHelpers --require-all

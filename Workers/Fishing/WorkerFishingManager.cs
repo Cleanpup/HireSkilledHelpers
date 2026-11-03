@@ -71,27 +71,29 @@ internal sealed class WorkerFishingManager
         return delivered;
     }
 
-    public bool Update(NPC worker, string workerId, out WorkerRuntimeSnapshot snapshot)
+    public bool Update(NPC worker, string workerId, out WorkerRuntimeSnapshot snapshot, bool finishingSchedule = false)
     {
         string area = this.shell.GetFishingArea(workerId);
-        snapshot = new(WorkerTaskKind.Fish, "Waiting", $"Preparing to fish at {WorkerFishingAreaCatalog.Label(area)}", 0, null);
+        snapshot = new(WorkerTaskKind.Fish, "Waiting", WorkerText.Get("message.preparing-to-fish-at", "Preparing to fish at {{area}}", ("area", WorkerFishingAreaCatalog.Label(area))), 0, null);
         if (!Context.IsWorldReady || !Context.IsMainPlayer) return false;
         if (!Game1.shouldTimePass() || Game1.activeClickableMenu is not null || Game1.CurrentEvent is not null)
         { this.Suspend(workerId); return false; }
-        // Midnight is a strict cutoff; no catch may complete on or beyond it.
-        if (!WorkerFishingPolicy.IsWithinWorkHours(Game1.timeOfDay)) { this.Stop(workerId); return true; }
+        // A scheduled boundary may settle a cast that was already paid for, including 22:00.
+        if (finishingSchedule && (!this.stationed.ContainsKey(workerId) || !this.shell.GetFishingProgress(workerId).CastStarted)) return false;
+        if (!finishingSchedule && !WorkerFishingPolicy.IsWithinWorkHours(Game1.timeOfDay)) { this.Stop(workerId); return true; }
         WorkerFishingProgress progress = this.shell.GetFishingProgress(workerId);
         string? reason = WorkerFishingAreaCatalog.AccessReason(area);
         GameLocation? location = reason is null ? Game1.getLocationFromName(area) : null;
         if (location is null)
         {
             this.Suspend(workerId);
-            snapshot = snapshot with { State = "Unavailable", Status = reason ?? "The fishing area is unavailable" };
+            snapshot = snapshot with { State = "Unavailable", Status = reason ?? WorkerText.Get("message.the-fishing-area-is-unavailable", "The fishing area is unavailable") };
             return false;
         }
         bool validStation = this.stationed.TryGetValue(workerId, out var station) && station.Location == location
             && worker.currentLocation == location && worker.TilePoint == station.Shore
             && this.IsSafeShore(location, worker, area, station.Shore, station.Water, checkActors: false);
+        if (finishingSchedule && !validStation) return false;
         if (!validStation)
         {
             worker.modData.Remove(VisualKey);
@@ -100,7 +102,7 @@ internal sealed class WorkerFishingManager
             // Preserve the reason throughout the retry cooldown instead of replacing it with Preparing.
             bool farmHasNoSpot = area == WorkerFishingAreaCatalog.Farm && this.reportedBlockedShores.Contains(workerId);
             snapshot = snapshot with { State = farmHasNoSpot ? WorkerFishingShoreSearch.NoSpotState : "Waiting",
-                Status = farmHasNoSpot ? WorkerFishingShoreSearch.NoFarmSpotMessage : "Waiting for clear fishable shoreline" };
+                Status = farmHasNoSpot ? WorkerFishingShoreSearch.NoFarmSpotMessage : WorkerText.Get("message.waiting-for-clear-fishable-shoreline", "Waiting for clear fishable shoreline") };
             if (this.retryAfter.GetValueOrDefault(workerId) > Game1.ticks) return false;
             this.retryAfter[workerId] = Game1.ticks + (area == WorkerFishingAreaCatalog.Farm ? 600 : 120);
             if (!this.TryChooseShore(location, worker, area, out Point shore, out Point water))
@@ -131,7 +133,7 @@ internal sealed class WorkerFishingManager
         if (!this.shell.TryBeginFishingCast(workerId))
         {
             this.Suspend(workerId);
-            snapshot = snapshot with { State = "Waiting", Status = "Waiting for stamina or the next fishing day" };
+            snapshot = snapshot with { State = "Waiting", Status = WorkerText.Get("message.waiting-for-stamina-or-the-next-fishing", "Waiting for stamina or the next fishing day") };
             return false;
         }
         progress = this.shell.GetFishingProgress(workerId);
@@ -164,7 +166,7 @@ internal sealed class WorkerFishingManager
             if (!this.Deliver(workerId)) break;
             progress = this.shell.GetFishingProgress(workerId);
         }
-        snapshot = new(WorkerTaskKind.Fish, "Fishing", $"Fishing at {WorkerFishingAreaCatalog.Label(area)}: {Math.Min(progress.Minutes, minutesPerCatch)}/{minutesPerCatch} minutes", progress.CompletedCatches, station.Shore);
+        snapshot = new(WorkerTaskKind.Fish, "Fishing", WorkerText.Get("message.fishing-at-minutes-37fdfe", "Fishing at {{area}}: {{elapsed}}/{{duration}} minutes", ("area", WorkerFishingAreaCatalog.Label(area)), ("elapsed", Math.Min(progress.Minutes, minutesPerCatch)), ("duration", minutesPerCatch)), progress.CompletedCatches, station.Shore);
         return false;
     }
 
@@ -272,10 +274,9 @@ internal sealed class WorkerFishingManager
             yield return point;
     }
 
-    public void UpdateVisuals()
+    public void UpdateVisuals(IReadOnlySet<NPC> present)
     {
         if (!Context.IsWorldReady) return;
-        HashSet<NPC> present = this.shell.GetSpawnedWorkers(recoverStale: false).ToHashSet();
         foreach (NPC worker in this.posed.Where(worker => !present.Contains(worker)
             || !worker.modData.ContainsKey(VisualKey) || !WorkerFishingPolicy.IsWithinWorkHours(Game1.timeOfDay)).ToArray())
         {

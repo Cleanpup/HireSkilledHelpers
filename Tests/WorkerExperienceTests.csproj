@@ -11,6 +11,11 @@
     <Compile Include="MiningExpeditionChecks.cs" />
     <Compile Include="StaminaChecks.cs" />
     <Compile Include="PerkChecks.cs" />
+    <Compile Include="WageChecks.cs" />
+    <Compile Include="WorkerWageServiceStubs.cs" />
+    <Compile Include="../Workers/Jobs/WorkerWagePolicy.cs" />
+    <Compile Include="../Workers/WorkerShellManager.Wages.cs" />
+    <Compile Include="../Workers/WorkerShellManager.Perks.cs" />
     <Compile Include="ProfessionChecks.cs" />
     <Compile Include="WorkerUnlockChecks.cs" />
     <Compile Include="WorkerAccessServiceChecks.cs" />
@@ -51,4 +56,5 @@
     <Compile Include="../Workers/Model/WorkerExplorationProgress.cs" Link="WorkerExplorationProgress.cs" />
     <Compile Include="../Workers/WorkerShellLifecyclePolicy.cs" Link="WorkerShellLifecyclePolicy.cs" />
   </ItemGroup>
+  <ItemGroup><Compile Include="../Workers/Scheduling/WorkerDaySchedule.cs" /></ItemGroup>
 </Project>

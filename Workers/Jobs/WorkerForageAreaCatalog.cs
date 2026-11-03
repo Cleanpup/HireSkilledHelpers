@@ -61,6 +61,6 @@ internal static class WorkerForageAreaCatalog
                 return area.DisplayName;
         }
 
-        return locationName ?? "Unknown area";
+        return locationName ?? WorkerText.Get("area.unknown-area", "Unknown area");
     }
 }

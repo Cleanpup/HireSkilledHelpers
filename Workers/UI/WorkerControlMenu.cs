@@ -74,6 +74,8 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private ClickableComponent hireButton = null!;
     private ClickableComponent previousButton = null!;
     private ClickableComponent nextButton = null!;
+    private ClickableComponent scheduleButton = null!;
+    private readonly Dictionary<string, WorkerSummarySnapshot> jobSelections = new();
     private ClickableComponent payButton = null!;
     private ClickableComponent dismissButton = null!;
     private ClickableComponent confirmButton = null!;
@@ -100,7 +102,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private string? selectedWorkerId;
     private string? pendingDismissalId;
     private string pendingDismissalName = string.Empty;
-    private string feedback = "Choose a worker and give them an order. Orders repeat each day.";
+    private string feedback = WorkerText.Get("menu.choose-a-worker-and-give-them-an", "Choose a worker and give them an order. Orders repeat each day.");
     private string hoverText = string.Empty;
     private bool feedbackIsError;
     private int firstVisibleWorker;
@@ -280,6 +282,8 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             return;
         }
 
+        if (this.scheduleButton.containsPoint(x, y)) { this.OpenSchedule(null); return; }
+
         this.resizeEdges = this.GetResizeEdges(x, y);
         if (this.resizeEdges != ResizeEdges.None)
         {
@@ -403,7 +407,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
 
         if (this.currentTab == WorkerMenuTab.Jobs)
         {
-            WorkerSummarySnapshot? selectedWorker = this.GetSelectedWorker();
+            WorkerSummarySnapshot? selectedWorker = this.GetJobSelection();
             if (selectedWorker is { Profession: WorkerProfession.Forager } forager && this.forageAreaButton.containsPoint(x, y))
             {
                 if (this.EnsureSelectedHostWorker())
@@ -418,8 +422,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                     if (areas.Count > 0)
                     {
                         WorkerForageArea next = areas[(current + 1 + areas.Count) % areas.Count];
-                        bool success = this.workerBehaviorManager.TrySetForageLocation(forager.WorkerId, next.LocationName, out string message);
-                        this.SetFeedback(message, !success);
+                        this.jobSelections[forager.WorkerId] = forager with { ForageLocationName = next.LocationName };
                         this.RefreshSnapshots();
                         this.RebuildLayout(ForageAreaId);
                     }
@@ -432,8 +435,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                 {
                     int current = WorkerFishingAreaCatalog.Areas.ToList().IndexOf(fisher.FishingArea);
                     string next = WorkerFishingAreaCatalog.Areas[(current + 1) % WorkerFishingAreaCatalog.Areas.Count];
-                    bool success = this.workerBehaviorManager.TrySetFishingArea(fisher.WorkerId, next, out string message);
-                    this.SetFeedback(message, !success);
+                    this.jobSelections[fisher.WorkerId] = fisher with { FishingArea = next };
                     this.RefreshSnapshots();
                     this.RebuildLayout(ForageAreaId);
                 }
@@ -445,8 +447,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                 {
                     int current = WorkerMiningPolicy.Areas.ToList().IndexOf(miner.MiningArea);
                     string next = WorkerMiningPolicy.Areas[(current + 1) % WorkerMiningPolicy.Areas.Count];
-                    bool success = this.workerBehaviorManager.TrySetMiningArea(miner.WorkerId, next, out string message);
-                    this.SetFeedback(message, !success);
+                    this.jobSelections[miner.WorkerId] = miner with { MiningArea = next };
                     this.RefreshSnapshots();
                     this.RebuildLayout(ForageAreaId);
                 }
@@ -462,8 +463,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                         if (areas[i] == combat.CombatArea)
                             current = i;
                     string next = areas[(current + 1 + areas.Count) % areas.Count];
-                    bool success = this.workerBehaviorManager.TrySetCombatArea(combat.WorkerId, next, out string message);
-                    this.SetFeedback(message, !success);
+                    this.jobSelections[combat.WorkerId] = combat with { CombatArea = next };
                     this.RefreshSnapshots();
                     this.RebuildLayout(ForageAreaId);
                 }
@@ -477,9 +477,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                     int current = 0;
                     for (int i = 0; i < areas.Count; i++)
                         if (areas[i] == explorer.ExplorationArea) current = i;
-                    bool success = this.workerBehaviorManager.TrySetExplorationArea(explorer.WorkerId,
-                        areas[(current + 1) % areas.Count], out string message);
-                    this.SetFeedback(message, !success);
+                    this.jobSelections[explorer.WorkerId] = explorer with { ExplorationArea = areas[(current + 1) % areas.Count] };
                     this.RefreshSnapshots();
                     this.RebuildLayout(ExplorationAreaId);
                 }
@@ -493,8 +491,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                     continue;
                 if (this.EnsureSelectedHostWorker())
                 {
-                    bool success = this.workerBehaviorManager.TryAssignTask(this.selectedWorkerId!, tasks[index], out string message);
-                    this.SetFeedback(message, !success);
+                    this.OpenSchedule(tasks[index]);
                     this.RefreshSnapshots();
                     this.currentlySnappedComponent = this.orderButtons[index];
                 }
@@ -506,7 +503,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         {
             if (this.workerShellManager.CanWorkerWorkToday(this.selectedWorkerId!))
             {
-                this.SetFeedback("This worker's wages are already paid for today.");
+                this.SetFeedback(WorkerText.Get("menu.this-worker-s-wages-are-already-paid", "This worker's wages are already paid for today."));
                 return;
             }
             bool success = this.workerShellManager.TryPayWorkerForToday(this.selectedWorkerId!, out string message);
@@ -518,7 +515,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         if (this.dismissButton.containsPoint(x, y) && this.EnsureSelectedHostWorker())
         {
             this.pendingDismissalId = this.selectedWorkerId;
-            this.pendingDismissalName = this.GetSelectedWorker()?.DisplayName ?? "this worker";
+            this.pendingDismissalName = this.GetSelectedWorker()?.DisplayName ?? WorkerText.Get("menu.this-worker", "this worker");
             this.RefreshClickableComponents(CancelId);
             Game1.playSound("smallSelect");
         }
@@ -578,13 +575,13 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         if (this.currentTab != WorkerMenuTab.Perks && this.professionDropdownButton.containsPoint(x, y) && this.GetSelectedWorker() is not null)
         {
             this.hoverText = Context.IsMainPlayer
-                ? "Change profession. Skills and perks stay; choose a new order afterward."
-                : "Only the host can change professions.";
+                ? WorkerText.Get("menu.change-profession-skills-and-perks-stay-choose", "Change profession. Skills and perks stay; choose a new order afterward.")
+                : WorkerText.Get("menu.only-the-host-can-change-professions", "Only the host can change professions.");
             return;
         }
         if (this.resizeEdges != ResizeEdges.None || this.GetResizeEdges(x, y) != ResizeEdges.None)
         {
-            this.hoverText = "Drag this border or corner to resize the menu.";
+            this.hoverText = WorkerText.Get("menu.drag-this-border-or-corner-to-resize", "Drag this border or corner to resize the menu.");
             return;
         }
         foreach (ClickableComponent row in this.workerRows)
@@ -592,7 +589,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             if (row.containsPoint(x, y))
             {
                 WorkerSummarySnapshot worker = this.workerSnapshots[row.myID - WorkerRowIdBase];
-                this.hoverText = $"{worker.DisplayName}\n{this.runtimeSnapshots[worker.WorkerId].State}";
+                this.hoverText = $"{worker.DisplayName}\n{WorkerText.State(this.runtimeSnapshots[worker.WorkerId].State)}";
                 return;
             }
         }
@@ -604,11 +601,11 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         if (this.hireButton.containsPoint(x, y))
         {
             this.hoverText = Context.IsMainPlayer
-                ? $"Choose an appearance, then hire for {WorkerEmploymentTerms.HiringCost}g. Includes today's pay. Each following day costs {WorkerEmploymentTerms.DailyWage}g."
-                : "The host manages hiring, wages, and orders.";
+                ? WorkerText.Get("menu.choose-an-appearance-then-hire-for-g", "Choose an appearance, then hire for {{hiringCost}}g. Includes today's pay. Each following day costs {{dailyWage}}g.", ("hiringCost", WorkerEmploymentTerms.HiringCost), ("dailyWage", WorkerEmploymentTerms.DailyWage))
+                : WorkerText.Get("menu.the-host-manages-hiring-wages-and-orders", "The host manages hiring, wages, and orders.");
         }
         if (this.currentTab == WorkerMenuTab.Storage && this.destinationDropdownButton.containsPoint(x, y))
-            this.hoverText = "Choose where this worker sends gathered items. Other workers keep their own destinations.";
+            this.hoverText = WorkerText.Get("menu.choose-where-this-worker-sends-gathered-items", "Choose where this worker sends gathered items. Other workers keep their own destinations.");
         if (this.currentTab == WorkerMenuTab.Perks) this.HoverPerks(x, y);
         if (this.currentTab != WorkerMenuTab.Jobs)
         {
@@ -645,7 +642,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         }
         else if (!this.professionDropdownOpen && this.resizeEdges == ResizeEdges.None && this.hoverText.Length > 0)
         {
-            IClickableMenu.drawHoverText(b, this.hoverText, Game1.smallFont);
+            WorkerMenuTooltip.Draw(b, this.hoverText);
         }
         this.drawMouse(b);
     }
@@ -745,6 +742,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         int managementWidth = Math.Min(132, Math.Max(80, this.footerBounds.Width / 5));
         this.dismissButton = Button(DismissId, new Rectangle(right - managementWidth, this.footerBounds.Y + 4, managementWidth, 50));
         this.payButton = Button(PayId, new Rectangle(this.dismissButton.bounds.Left - managementWidth - Gap, this.footerBounds.Y + 4, managementWidth, 50));
+        this.scheduleButton = Button(95000, new Rectangle(this.payButton.bounds.X - 142, this.payButton.bounds.Y, 130, 50));
         int paginationTop = this.rosterBounds.Bottom - 50;
         this.previousButton = Button(PreviousId, new Rectangle(this.rosterBounds.X + 14, paginationTop, 48, 36));
         this.nextButton = Button(NextId, new Rectangle(this.rosterBounds.Right - 62, paginationTop, 48, 36));
@@ -864,6 +862,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                         this.allClickableComponents.Add(this.destinationNextButton);
                 }
             }
+            if (this.GetSelectedWorker() is not null) this.allClickableComponents.Add(this.scheduleButton);
             this.allClickableComponents.Add(this.payButton);
             this.allClickableComponents.Add(this.dismissButton);
             if (this.firstVisibleWorker > 0)
@@ -918,11 +917,11 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private void DrawHeader(SpriteBatch b)
     {
         this.DrawPanel(b, this.headerBounds);
-        this.DrawButton(b, this.rosterTabButton, "Roster", true, Color.White, WorkerMenuArt.Icon.Roster, this.currentTab == WorkerMenuTab.Roster);
-        this.DrawButton(b, this.jobsTabButton, "Jobs", true, Color.White, WorkerMenuArt.Icon.Sprout, this.currentTab == WorkerMenuTab.Jobs);
-        this.DrawButton(b, this.skillsTabButton, "Skills", true, Color.White, WorkerMenuArt.Icon.Skills, this.currentTab == WorkerMenuTab.Skills);
-        this.DrawButton(b, this.perksTabButton, "Perks", true, Color.White, WorkerMenuArt.Icon.Perk, this.currentTab == WorkerMenuTab.Perks);
-        this.DrawButton(b, this.storageTabButton, "Storage", true, Color.White, WorkerMenuArt.Icon.Chest, this.currentTab == WorkerMenuTab.Storage);
+        this.DrawButton(b, this.rosterTabButton, WorkerText.Get("menu.roster", "Roster"), true, Color.White, WorkerMenuArt.Icon.Roster, this.currentTab == WorkerMenuTab.Roster);
+        this.DrawButton(b, this.jobsTabButton, WorkerText.Get("menu.jobs", "Jobs"), true, Color.White, WorkerMenuArt.Icon.Sprout, this.currentTab == WorkerMenuTab.Jobs);
+        this.DrawButton(b, this.skillsTabButton, WorkerText.Get("menu.skills", "Skills"), true, Color.White, WorkerMenuArt.Icon.Skills, this.currentTab == WorkerMenuTab.Skills);
+        this.DrawButton(b, this.perksTabButton, WorkerText.Get("menu.perks", "Perks"), true, Color.White, WorkerMenuArt.Icon.Perk, this.currentTab == WorkerMenuTab.Perks);
+        this.DrawButton(b, this.storageTabButton, WorkerText.Get("menu.storage", "Storage"), true, Color.White, WorkerMenuArt.Icon.Chest, this.currentTab == WorkerMenuTab.Storage);
         this.DrawCard(b, this.hireButton.bounds, Context.IsMainPlayer && this.IsControlHighlighted(this.hireButton) ? PaperShade : Paper, false);
         int hireTextX = this.hireButton.bounds.X + 12;
         if (this.hireButton.bounds.Width >= 160)
@@ -931,21 +930,21 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             hireTextX += 32;
         }
         int hireTextWidth = this.hireButton.bounds.Right - hireTextX - 12;
-        this.DrawSingleLineText(b, "Hire worker", new Rectangle(hireTextX, this.hireButton.bounds.Y + 6, hireTextWidth, 25), Context.IsMainPlayer ? Ink : MutedInk, centered: true);
-        this.DrawSingleLineText(b, $"{WorkerEmploymentTerms.HiringCost}g", new Rectangle(hireTextX, this.hireButton.bounds.Y + 30, hireTextWidth, 20), MutedInk, centered: true, maximumScale: 0.85f);
+        this.DrawSingleLineText(b, WorkerText.Get("menu.hire-worker", "Hire worker"), new Rectangle(hireTextX, this.hireButton.bounds.Y + 6, hireTextWidth, 25), Context.IsMainPlayer ? Ink : MutedInk, centered: true);
+        this.DrawSingleLineText(b, WorkerText.Get("menu.g", "{{hiringCost}}g", ("hiringCost", WorkerEmploymentTerms.HiringCost)), new Rectangle(hireTextX, this.hireButton.bounds.Y + 30, hireTextWidth, 20), MutedInk, centered: true, maximumScale: 0.85f);
         Rectangle title = new(this.storageTabButton.bounds.Right + 12, this.headerBounds.Y + 14, this.hireButton.bounds.Left - this.storageTabButton.bounds.Right - 24, 34);
         if (title.Width > 90)
-            this.DrawText(b, "FARM CREW", title, Ink, centered: true);
+            this.DrawText(b, WorkerText.Get("menu.farm-crew", "FARM CREW"), title, Ink, centered: true);
     }
 
     private void DrawRoster(SpriteBatch b)
     {
         this.DrawPanel(b, this.rosterBounds);
-        this.DrawSectionHeading(b, this.rosterBounds, "YOUR CREW", $"{this.workerSnapshots.Count} hired");
+        this.DrawSectionHeading(b, this.rosterBounds, WorkerText.Get("menu.your-crew", "YOUR CREW"), WorkerText.Get("menu.hired", "{{count}} hired", ("count", this.workerSnapshots.Count)));
         if (this.workerRows.Count == 0)
         {
             WorkerMenuArt.Draw(b, WorkerMenuArt.Icon.Sprout, this.rosterBounds.Center.X - 18, this.rosterBounds.Y + 106);
-            this.DrawText(b, Context.IsMainPlayer ? "Hire your first worker to get the farm moving." : "No workers hired. The host can hire workers here.", new Rectangle(this.rosterBounds.X + Padding, this.rosterBounds.Y + 165, this.rosterBounds.Width - Padding * 2, 80), MutedInk, centered: true);
+            this.DrawText(b, Context.IsMainPlayer ? WorkerText.Get("menu.hire-your-first-worker-to-get-the", "Hire your first worker to get the farm moving.") : WorkerText.Get("menu.no-workers-hired-the-host-can-hire", "No workers hired. The host can hire workers here."), new Rectangle(this.rosterBounds.X + Padding, this.rosterBounds.Y + 165, this.rosterBounds.Width - Padding * 2, 80), MutedInk, centered: true);
         }
         foreach (ClickableComponent row in this.workerRows)
         {
@@ -961,7 +960,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             this.DrawSingleLineText(b, snapshot.DisplayName, new Rectangle(textX, row.bounds.Y + 10, row.bounds.Right - textX - 10, 27), Ink, ellipsize: true);
             WorkerRuntimeSnapshot runtime = this.runtimeSnapshots[snapshot.WorkerId];
             DrawRect(b, new Rectangle(textX, row.bounds.Y + 43, 7, 7), runtime.AssignedTask == WorkerTaskKind.Idle ? MutedInk : Leaf);
-            this.DrawText(b, runtime.State, new Rectangle(textX + 12, row.bounds.Y + 36, row.bounds.Right - textX - 22, Math.Max(1, row.bounds.Height - 42)), MutedInk);
+            this.DrawText(b, WorkerText.State(runtime.State), new Rectangle(textX + 12, row.bounds.Y + 36, row.bounds.Right - textX - 22, Math.Max(1, row.bounds.Height - 42)), MutedInk);
         }
         bool previous = this.firstVisibleWorker > 0;
         bool next = this.firstVisibleWorker + this.visibleWorkerCount < this.workerSnapshots.Count;
@@ -998,11 +997,11 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private void DrawDetails(SpriteBatch b)
     {
         this.DrawPanel(b, this.detailsBounds);
-        this.DrawSectionHeading(b, this.detailsBounds, "WORKER PROFILE", string.Empty);
+        this.DrawSectionHeading(b, this.detailsBounds, WorkerText.Get("menu.worker-profile", "WORKER PROFILE"), string.Empty);
         ProfileLayout layout = this.GetProfileLayout();
         if (this.GetSelectedWorker() is not WorkerSummarySnapshot worker)
         {
-            this.DrawText(b, "Select a worker to see their profile.", layout.Content, MutedInk);
+            this.DrawText(b, WorkerText.Get("menu.select-a-worker-to-see-their-profile", "Select a worker to see their profile."), layout.Content, MutedInk);
             return;
         }
         if (layout.Portrait.Width > 0)
@@ -1030,8 +1029,8 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             wageText.X += 22;
             wageText.Width -= 22;
         }
-        this.DrawSingleLineText(b, $"Daily wage: {this.workerShellManager.GetWorkerDailyWage(worker.WorkerId)}g", wageText, MutedInk);
-        string location = worker.IsSpawned ? $"{worker.CurrentLocationName ?? "Unknown"} ({FormatTile(worker.CurrentTile)})" : "Waiting to appear";
+        this.DrawSingleLineText(b, WorkerText.Get("menu.daily-wage-g", "Daily wage: {{wage}}g", ("wage", this.workerShellManager.GetWorkerDailyWage(worker.WorkerId))), wageText, MutedInk);
+        string location = worker.IsSpawned ? $"{(worker.CurrentLocationName is string locationName ? WorkerText.Location(locationName) : WorkerText.Get("menu.unknown", "Unknown"))} ({FormatTile(worker.CurrentTile)})" : WorkerText.Get("menu.waiting-to-appear", "Waiting to appear");
         this.DrawSingleLineText(b, location, layout.Location, MutedInk);
         this.workerBehaviorManager.GetWorkerHealth(worker.WorkerId, out int health, out int maxHealth);
         this.DrawWorkerVitals(b, layout.Vitals, health, maxHealth, this.workerShellManager.GetWorkerStamina(worker.WorkerId));
@@ -1060,14 +1059,14 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private void DrawWorkerVitals(SpriteBatch b, Rectangle bounds, int health, int maxHealth, WorkerStaminaState stamina)
     {
         int rowHeight = Math.Max(1, (bounds.Height - 4) / 2);
-        string widestLabel = $"Stamina  {stamina.Maximum:0}.9/{stamina.Maximum:0}";
+        string widestLabel = WorkerText.Get("menu.stamina-9", "Stamina  {{maximum}}.9/{{maximumValue}}", ("maximum", $"{stamina.Maximum:0}"), ("maximumValue", $"{stamina.Maximum:0}"));
         Vector2 labelSize = Game1.smallFont.MeasureString(widestLabel);
         float labelScale = Math.Min(1f, Math.Min(bounds.Width / Math.Max(1, labelSize.X),
             Math.Max(1, rowHeight - Math.Clamp(rowHeight / 4, 4, 10) - 3) / Math.Max(1, labelSize.Y)));
         this.DrawVitalBar(b, new Rectangle(bounds.X, bounds.Y, bounds.Width, rowHeight),
-            "Health", health, maxHealth, healthBar: true, labelScale: labelScale);
+            WorkerText.Get("menu.health", "Health"), health, maxHealth, healthBar: true, labelScale: labelScale);
         this.DrawVitalBar(b, new Rectangle(bounds.X, bounds.Y + rowHeight + 4, bounds.Width, rowHeight),
-            "Stamina", stamina.Current, stamina.Maximum, healthBar: false, labelScale: labelScale);
+            WorkerText.Get("menu.stamina", "Stamina"), stamina.Current, stamina.Maximum, healthBar: false, labelScale: labelScale);
     }
 
     private void DrawVitalBar(SpriteBatch b, Rectangle row, string label, float current, float maximum,
@@ -1133,11 +1132,11 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         if (this.currentTab != WorkerMenuTab.Jobs)
         {
             if (this.ordersBounds.Height >= 180)
-                this.DrawSectionHeading(b, this.ordersBounds, "WORKER VITALS", string.Empty);
+                this.DrawSectionHeading(b, this.ordersBounds, WorkerText.Get("menu.worker-vitals", "WORKER VITALS"), string.Empty);
             WorkerSummarySnapshot? currentWorker = this.GetSelectedWorker();
             if (currentWorker is not WorkerSummarySnapshot selected)
             {
-                this.DrawText(b, "Select a worker to view health and stamina.",
+                this.DrawText(b, WorkerText.Get("menu.select-a-worker-to-view-health-and", "Select a worker to view health and stamina."),
                     new Rectangle(this.ordersBounds.X + Padding, this.ordersBounds.Y + 60,
                         this.ordersBounds.Width - Padding * 2, 45), Ink, centered: true);
                 return;
@@ -1155,52 +1154,52 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             Rectangle healthRow = new(this.ordersBounds.X + inset, top, this.ordersBounds.Width - inset * 2, rowHeight);
             Rectangle staminaRow = new(healthRow.X, top + rowHeight + gap, healthRow.Width, rowHeight);
             bool large = rowHeight >= 48;
-            this.DrawVitalBar(b, healthRow, "Health", health, maxHealth, healthBar: true, large: large);
-            this.DrawVitalBar(b, staminaRow, "Stamina", stamina.Current, stamina.Maximum, healthBar: false, large: large);
+            this.DrawVitalBar(b, healthRow, WorkerText.Get("menu.health", "Health"), health, maxHealth, healthBar: true, large: large);
+            this.DrawVitalBar(b, staminaRow, WorkerText.Get("menu.stamina", "Stamina"), stamina.Current, stamina.Maximum, healthBar: false, large: large);
             if (this.ordersBounds.Height >= 330)
             {
                 Rectangle orderSummary = new(this.ordersBounds.X + 38, this.ordersBounds.Bottom - 90, this.ordersBounds.Width - 76, 63);
                 this.DrawCard(b, orderSummary, Paper, false);
                 WorkerTaskKind currentOrder = this.runtimeSnapshots[selected.WorkerId].AssignedTask;
                 WorkerMenuArt.Draw(b, currentOrder == WorkerTaskKind.Idle ? WorkerMenuArt.Icon.Home : WorkerMenuArt.Icon.Ledger, orderSummary.X + 18, orderSummary.Y + 13, 3);
-                this.DrawText(b, "CURRENT ORDER", new Rectangle(orderSummary.X + 69, orderSummary.Y + 8, orderSummary.Width - 85, 23), MutedInk);
-                this.DrawText(b, currentWorker is null ? "Select a worker" : GetTaskLabel(currentOrder), new Rectangle(orderSummary.X + 69, orderSummary.Y + 29, orderSummary.Width - 85, 26), Ink);
+                this.DrawText(b, WorkerText.Get("menu.current-order", "CURRENT ORDER"), new Rectangle(orderSummary.X + 69, orderSummary.Y + 8, orderSummary.Width - 85, 23), MutedInk);
+                this.DrawText(b, currentWorker is null ? WorkerText.Get("menu.select-a-worker", "Select a worker") : GetTaskLabel(currentOrder), new Rectangle(orderSummary.X + 69, orderSummary.Y + 29, orderSummary.Width - 85, 26), Ink);
             }
             return;
         }
         if (this.ordersBounds.Height >= 220)
         {
-            this.DrawSectionHeading(b, this.ordersBounds, "DAILY ORDERS", string.Empty);
+            this.DrawSectionHeading(b, this.ordersBounds, WorkerText.Get("menu.daily-orders", "DAILY ORDERS"), string.Empty);
         }
         bool enabled = Context.IsMainPlayer && this.selectedWorkerId is not null;
         WorkerTaskKind? assigned = this.selectedWorkerId is not null && this.runtimeSnapshots.TryGetValue(this.selectedWorkerId, out WorkerRuntimeSnapshot runtime) ? runtime.AssignedTask : null;
-        WorkerSummarySnapshot? selectedWorker = this.GetSelectedWorker();
+        WorkerSummarySnapshot? selectedWorker = this.GetJobSelection();
         if (selectedWorker is { Profession: WorkerProfession.Forager } forager)
         {
             this.DrawButton(b, this.forageAreaButton,
-                $"Forage area: {WorkerForageAreaCatalog.GetDisplayName(forager.ForageLocationName)}",
+                WorkerText.Get("menu.forage-area", "Forage area: {{forageLocationName}}", ("forageLocationName", WorkerForageAreaCatalog.GetDisplayName(forager.ForageLocationName))),
                 enabled, Color.White, WorkerMenuArt.Icon.Sprout);
         }
         if (selectedWorker is { Profession: WorkerProfession.Fisher } fisher)
-            this.DrawButton(b, this.forageAreaButton, $"Fishing area: {WorkerFishingAreaCatalog.Label(fisher.FishingArea)}",
+            this.DrawButton(b, this.forageAreaButton, WorkerText.Get("menu.fishing-area", "Fishing area: {{fishingArea}}", ("fishingArea", WorkerFishingAreaCatalog.Label(fisher.FishingArea))),
                 Context.IsMainPlayer, Color.White, WorkerMenuArt.Icon.Fishing);
         if (selectedWorker is { Profession: WorkerProfession.Miner } miner)
         {
-            this.DrawButton(b, this.forageAreaButton, $"Mining area: {WorkerMiningPolicy.GetLabel(miner.MiningArea)}",
+            this.DrawButton(b, this.forageAreaButton, WorkerText.Get("menu.mining-area", "Mining area: {{miningArea}}", ("miningArea", WorkerMiningPolicy.GetLabel(miner.MiningArea))),
                 enabled, Color.White, WorkerMenuArt.Icon.Mining);
         }
         if (selectedWorker is { Profession: WorkerProfession.CombatWorker } combat)
         {
             this.DrawButton(b, this.forageAreaButton,
-                $"Combat area: {WorkerCombatAreaCatalog.GetLabel(combat.CombatArea)}",
+                WorkerText.Get("menu.combat-area", "Combat area: {{combatArea}}", ("combatArea", WorkerCombatAreaCatalog.GetLabel(combat.CombatArea))),
                 enabled, Color.White, WorkerMenuArt.Icon.Combat);
             this.DrawButton(b, this.explorationAreaButton,
-                $"Explore area: {WorkerExplorationAreaCatalog.GetLabel(combat.ExplorationArea)}",
+                WorkerText.Get("menu.explore-area", "Explore area: {{explorationArea}}", ("explorationArea", WorkerExplorationAreaCatalog.GetLabel(combat.ExplorationArea))),
                 enabled, Color.White, WorkerMenuArt.Icon.Explore);
         }
         if (selectedWorker is { Profession: WorkerProfession.Miner } expeditionMiner)
             this.DrawButton(b, this.explorationAreaButton,
-                $"Expedition: {WorkerExplorationAreaCatalog.GetLabel(expeditionMiner.ExplorationArea)}",
+                WorkerText.Get("menu.expedition", "Expedition: {{explorationArea}}", ("explorationArea", WorkerExplorationAreaCatalog.GetLabel(expeditionMiner.ExplorationArea))),
                 enabled, Color.White, WorkerMenuArt.Icon.Mining);
         IReadOnlyList<WorkerTaskKind> tasks = this.GetSelectedTasks();
         for (int i = 0; i < this.orderButtons.Count; i++)
@@ -1214,14 +1213,14 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private void DrawSkillsPanel(SpriteBatch b)
     {
         if (this.ordersBounds.Height >= 220)
-            this.DrawSectionHeading(b, this.ordersBounds, "WORKER SKILLS", string.Empty);
+            this.DrawSectionHeading(b, this.ordersBounds, WorkerText.Get("menu.worker-skills", "WORKER SKILLS"), string.Empty);
         int top = this.ordersBounds.Y + (this.ordersBounds.Height >= 220 ? 56 : 12);
         Rectangle content = new(this.ordersBounds.X + Padding, top, this.ordersBounds.Width - Padding * 2,
             Math.Max(1, this.ordersBounds.Bottom - top - 12));
         WorkerSummarySnapshot? selected = this.GetSelectedWorker();
         if (selected is null)
         {
-            this.DrawText(b, "Select a worker to view their skills.", content, MutedInk, centered: true);
+            this.DrawText(b, WorkerText.Get("menu.select-a-worker-to-view-their-skills", "Select a worker to view their skills."), content, MutedInk, centered: true);
             return;
         }
 
@@ -1267,8 +1266,8 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         int textWidth = Math.Max(1, row.Right - 12 - textX);
         int levelWidth = Math.Min(76, textWidth / 3);
         int labelHeight = stacked ? Math.Min(26, row.Height - 22) : Math.Max(1, row.Height - 11);
-        this.DrawSingleLineText(b, name, new Rectangle(textX, row.Y + (stacked ? 6 : 4), Math.Max(1, textWidth - levelWidth - 8), labelHeight), Ink);
-        this.DrawSingleLineText(b, $"Lv. {level}", new Rectangle(row.Right - 12 - levelWidth, row.Y + (stacked ? 6 : 4), levelWidth, labelHeight), MutedInk, centered: true);
+        this.DrawSingleLineText(b, WorkerText.Skill(name), new Rectangle(textX, row.Y + (stacked ? 6 : 4), Math.Max(1, textWidth - levelWidth - 8), labelHeight), Ink);
+        this.DrawSingleLineText(b, WorkerText.Get("menu.lv", "Lv. {{level}}", ("level", level)), new Rectangle(row.Right - 12 - levelWidth, row.Y + (stacked ? 6 : 4), levelWidth, labelHeight), MutedInk, centered: true);
         int low = WorkerExperiencePolicy.GetThreshold(level);
         int high = level == WorkerExperiencePolicy.MaximumLevel ? low : WorkerExperiencePolicy.GetThreshold(level + 1);
         float fraction = high == low ? 1f : Math.Clamp((float)(experience - low) / (high - low), 0f, 1f);
@@ -1283,15 +1282,15 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private void DrawStoragePanel(SpriteBatch b)
     {
         if (this.ordersBounds.Height >= 220)
-            this.DrawSectionHeading(b, this.ordersBounds, "HARVEST STORAGE", string.Empty);
+            this.DrawSectionHeading(b, this.ordersBounds, WorkerText.Get("menu.harvest-storage", "HARVEST STORAGE"), string.Empty);
 
         WorkerHarvestDestination? destination = this.selectedWorkerId is null
             ? null
             : this.workerShellManager.GetHarvestDestination(this.selectedWorkerId);
         WorkerChestOption? selectedChest = destination is null ? null : this.chestOptions.Find(option =>
             option.LocationName == destination.LocationName && option.Tile == destination.Tile);
-        string selectedLabel = destination is null ? "Shipping bin" : selectedChest?.Label ?? "Missing chest — using shipping bin";
-        string workerLabel = this.GetSelectedWorker()?.DisplayName ?? "Select a worker";
+        string selectedLabel = destination is null ? WorkerText.Get("menu.shipping-bin", "Shipping bin") : selectedChest?.Label ?? WorkerText.Get("menu.missing-chest-using-shipping-bin", "Missing chest — using shipping bin");
+        string workerLabel = this.GetSelectedWorker()?.DisplayName ?? WorkerText.Get("menu.select-a-worker", "Select a worker");
         this.DrawButton(b, this.destinationDropdownButton, $"{workerLabel}: {selectedLabel}",
             Context.IsMainPlayer && this.selectedWorkerId is not null, Color.White,
             destination is null ? WorkerMenuArt.Icon.Coin : WorkerMenuArt.Icon.Chest, chest: selectedChest?.Chest);
@@ -1299,8 +1298,8 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         if (!this.destinationDropdownOpen)
         {
             string description = this.selectedWorkerId is null
-                ? "Select a worker to choose their item destination. Workers without a chest use the shipping bin."
-                : "This worker sends gathered items here. A full, locked, or unavailable chest falls back to the shipping bin.";
+                ? WorkerText.Get("menu.select-a-worker-to-choose-their-item", "Select a worker to choose their item destination. Workers without a chest use the shipping bin.")
+                : WorkerText.Get("menu.this-worker-sends-gathered-items-here-a", "This worker sends gathered items here. A full, locked, or unavailable chest falls back to the shipping bin.");
             this.DrawText(b, description, new Rectangle(this.ordersBounds.X + 24, this.destinationDropdownButton.bounds.Bottom + 20,
                 this.ordersBounds.Width - 48, Math.Max(1, this.ordersBounds.Bottom - this.destinationDropdownButton.bounds.Bottom - 40)), MutedInk);
             return;
@@ -1318,7 +1317,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
                 WorkerMenuArt.DrawChest(b, option.Chest, iconBounds);
             else
                 WorkerMenuArt.Draw(b, WorkerMenuArt.Icon.Coin, iconBounds);
-            this.DrawText(b, index == 0 ? "Shipping bin (default)" : option!.Label,
+            this.DrawText(b, index == 0 ? WorkerText.Get("menu.shipping-bin-default", "Shipping bin (default)") : option!.Label,
                 new Rectangle(row.bounds.X + 43, row.bounds.Y + 6, row.bounds.Width - 53, row.bounds.Height - 12), Ink);
         }
 
@@ -1332,29 +1331,31 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
 
     private void DrawFooter(SpriteBatch b)
     {
-        string text = Context.IsMainPlayer ? this.feedback : "The host assigns work and pays wages. Use your menu key to close.";
+        string text = Context.IsMainPlayer ? this.feedback : WorkerText.Get("menu.the-host-assigns-work-and-pays-wages", "The host assigns work and pays wages. Use your menu key to close.");
         bool error = this.feedbackIsError;
         if (this.selectedWorkerId is not null && this.runtimeSnapshots.TryGetValue(this.selectedWorkerId, out WorkerRuntimeSnapshot fishing)
             && fishing.AssignedTask == WorkerTaskKind.Fish && fishing.State == WorkerFishingShoreSearch.NoSpotState)
         {
-            text = fishing.Status;
+            text = fishing.Status == WorkerFishingShoreSearch.NoFarmSpotMessage
+                ? WorkerText.Get("fishing.no-farm-spot", "No accessible fishing spot on this farm.") : fishing.Status;
             error = true;
         }
         DrawRect(b, new Rectangle(this.footerBounds.X + 5, this.footerBounds.Y + 8, 4, this.footerBounds.Height - 16), error ? Color.DarkRed : Leaf);
-        this.DrawText(b, text, new Rectangle(this.footerBounds.X + 18, this.footerBounds.Y + 6, this.payButton.bounds.Left - this.footerBounds.X - Gap - 18, this.footerBounds.Height - 12), error ? Color.DarkRed : Ink);
+        this.DrawText(b, text, new Rectangle(this.footerBounds.X + 18, this.footerBounds.Y + 6, this.scheduleButton.bounds.Left - this.footerBounds.X - Gap - 18, this.footerBounds.Height - 12), error ? Color.DarkRed : Ink);
         bool hasWorker = this.selectedWorkerId is not null;
+        this.DrawButton(b, this.scheduleButton, WorkerText.Get("schedule.button", "Schedule"), hasWorker, Color.White, WorkerMenuArt.Icon.Ledger);
         bool paid = hasWorker && this.workerShellManager.CanWorkerWorkToday(this.selectedWorkerId!);
-        this.DrawButton(b, this.payButton, paid ? "Paid today" : $"Pay {WorkerEmploymentTerms.DailyWage}g", Context.IsMainPlayer && hasWorker && !paid, Color.White);
-        this.DrawButton(b, this.dismissButton, "Dismiss", Context.IsMainPlayer && hasWorker, Color.White);
+        this.DrawButton(b, this.payButton, paid ? WorkerText.Get("menu.paid-today", "Paid today") : WorkerText.Get("menu.pay-g", "Pay {{dailyWage}}g", ("dailyWage", WorkerEmploymentTerms.DailyWage)), Context.IsMainPlayer && hasWorker && !paid, Color.White);
+        this.DrawButton(b, this.dismissButton, WorkerText.Get("menu.dismiss", "Dismiss"), Context.IsMainPlayer && hasWorker, Color.White);
     }
 
     private void DrawDismissalConfirmation(SpriteBatch b)
     {
         b.Draw(Game1.fadeToBlackRect, new Rectangle(this.xPositionOnScreen, this.yPositionOnScreen, this.width, this.height), Color.Black * 0.5f);
         this.DrawPanel(b, this.confirmationBounds);
-        this.DrawText(b, $"Dismiss {this.pendingDismissalName}?\n\nThey will leave your roster. Hiring fees and wages are not refunded.", new Rectangle(this.confirmationBounds.X + 26, this.confirmationBounds.Y + 26, this.confirmationBounds.Width - 52, this.confirmationBounds.Height - 122), Game1.textColor);
-        this.DrawButton(b, this.cancelButton, "Keep worker", true, Color.White);
-        this.DrawButton(b, this.confirmButton, "Dismiss worker", true, Color.LightPink);
+        this.DrawText(b, WorkerText.Get("menu.dismiss-they-will-leave-your-roster-hiring", "Dismiss {{pendingDismissalName}}?\n\nThey will leave your roster. Hiring fees and wages are not refunded.", ("pendingDismissalName", this.pendingDismissalName)), new Rectangle(this.confirmationBounds.X + 26, this.confirmationBounds.Y + 26, this.confirmationBounds.Width - 52, this.confirmationBounds.Height - 122), Game1.textColor);
+        this.DrawButton(b, this.cancelButton, WorkerText.Get("menu.keep-worker", "Keep worker"), true, Color.White);
+        this.DrawButton(b, this.confirmButton, WorkerText.Get("menu.dismiss-worker", "Dismiss worker"), true, Color.LightPink);
     }
 
     private void DrawPanel(SpriteBatch b, Rectangle bounds, Color? color = null)
@@ -1487,21 +1488,21 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
             DrawRect(b, new Rectangle(button.bounds.X + 16, button.bounds.Y + 64, button.bounds.Width - 32, 2), PaperShade);
             string description = task switch
             {
-                WorkerTaskKind.WaterCrops => "Water dry crops",
-                WorkerTaskKind.HarvestCrops => "Gather ripe produce",
-                WorkerTaskKind.TendCrops => "Harvest, then water",
-                WorkerTaskKind.CollectForage => "Gather wild items",
-                WorkerTaskKind.ChopTrees => "Fell ordinary trees",
-                WorkerTaskKind.ChopHardwood => "Clear hardwood sources",
-                WorkerTaskKind.ClearDebris => "Remove small litter",
-                WorkerTaskKind.MineRocks => "Mine all rocks on this floor",
-                WorkerTaskKind.MineOreGems => "Mine resources, then find a ladder",
-                WorkerTaskKind.FindLadder => "Break stones until an exit appears",
-                WorkerTaskKind.SlayMonsters => "Fight monsters in selected area",
-                WorkerTaskKind.ExploreArea => "Explore for loot each hour",
-                WorkerTaskKind.MiningExpedition => "Produce mining loot each hour",
-                WorkerTaskKind.Fish => "Cast for fish until midnight",
-                _ => "Return to the house",
+                WorkerTaskKind.WaterCrops => WorkerText.Get("menu.water-dry-crops", "Water dry crops"),
+                WorkerTaskKind.HarvestCrops => WorkerText.Get("menu.gather-ripe-produce", "Gather ripe produce"),
+                WorkerTaskKind.TendCrops => WorkerText.Get("menu.harvest-then-water", "Harvest, then water"),
+                WorkerTaskKind.CollectForage => WorkerText.Get("menu.gather-wild-items", "Gather wild items"),
+                WorkerTaskKind.ChopTrees => WorkerText.Get("menu.fell-ordinary-trees", "Fell ordinary trees"),
+                WorkerTaskKind.ChopHardwood => WorkerText.Get("menu.clear-hardwood-sources", "Clear hardwood sources"),
+                WorkerTaskKind.ClearDebris => WorkerText.Get("menu.remove-small-litter", "Remove small litter"),
+                WorkerTaskKind.MineRocks => WorkerText.Get("menu.mine-all-rocks-on-this-floor", "Mine all rocks on this floor"),
+                WorkerTaskKind.MineOreGems => WorkerText.Get("menu.mine-resources-then-find-a-ladder", "Mine resources, then find a ladder"),
+                WorkerTaskKind.FindLadder => WorkerText.Get("menu.break-stones-until-an-exit-appears", "Break stones until an exit appears"),
+                WorkerTaskKind.SlayMonsters => WorkerText.Get("menu.fight-monsters-in-selected-area", "Fight monsters in selected area"),
+                WorkerTaskKind.ExploreArea => WorkerText.Get("menu.explore-for-loot-each-hour", "Explore for loot each hour"),
+                WorkerTaskKind.MiningExpedition => WorkerText.Get("menu.produce-mining-loot-each-hour", "Produce mining loot each hour"),
+                WorkerTaskKind.Fish => WorkerText.Get("menu.cast-for-fish-until-midnight", "Cast for fish until 22:00"),
+                _ => WorkerText.Get("menu.return-to-the-house", "Return to the house"),
             };
             this.DrawText(b, description, new Rectangle(button.bounds.X + 18, button.bounds.Y + 75, button.bounds.Width - 36, Math.Max(1, button.bounds.Height - 88)), enabled ? MutedInk : MutedInk * 0.7f);
         }
@@ -1564,6 +1565,20 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         }
     }
 
+    private WorkerSummarySnapshot? GetJobSelection()
+    {
+        var current = this.GetSelectedWorker();
+        if (current is not WorkerSummarySnapshot worker) return null;
+        return this.jobSelections.TryGetValue(worker.WorkerId, out var draft) && draft.Profession == worker.Profession ? draft : worker;
+    }
+
+    private void OpenSchedule(WorkerTaskKind? task)
+    {
+        if (this.GetJobSelection() is not WorkerSummarySnapshot worker) return;
+        Game1.activeClickableMenu = new WorkerScheduleMenu(this, this.workerShellManager, this.workerBehaviorManager, worker, task);
+        Game1.playSound("bigSelect");
+    }
+
     private WorkerSummarySnapshot? GetSelectedWorker()
     {
         foreach (WorkerSummarySnapshot snapshot in this.workerSnapshots)
@@ -1587,7 +1602,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         {
             this.selectedWorkerId = workerId;
             this.professionDropdownOpen = false;
-            this.feedback = "Choose a daily order below. Close the menu to watch work continue.";
+            this.feedback = WorkerText.Get("menu.choose-a-daily-order-below-close-the", "Choose a daily order below. Close the menu to watch work continue.");
             this.feedbackIsError = false;
             int index = this.workerSnapshots.FindIndex(snapshot => snapshot.WorkerId == workerId);
             this.RebuildLayout(index >= 0 ? WorkerRowIdBase + index : null);
@@ -1641,7 +1656,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     {
         if (!Context.IsWorldReady || !Context.IsMainPlayer)
         {
-            this.SetFeedback("Only the host can hire workers, pay wages, and give orders.", true);
+            this.SetFeedback(WorkerText.Get("menu.only-the-host-can-hire-workers-pay", "Only the host can hire workers, pay wages, and give orders."), true);
             return false;
         }
         return true;
@@ -1655,7 +1670,7 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         }
         if (this.GetSelectedWorker() is null)
         {
-            this.SetFeedback("Hire and select a worker first.", true);
+            this.SetFeedback(WorkerText.Get("menu.hire-and-select-a-worker-first", "Hire and select a worker first."), true);
             return false;
         }
         return true;
@@ -1776,24 +1791,24 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
     private static string FormatTile(Point? tile) => tile is Point point ? $"{point.X}, {point.Y}" : "--";
 
     private static string GetTaskLabel(WorkerTaskKind task)
-        => WorkerTaskPolicy.GetTaskLabel(task, "Idle / return home");
+        => WorkerTaskPolicy.GetTaskLabel(task, WorkerText.Get("menu.idle-return-home", "Idle / return home"));
 
     private static string GetTaskDescription(WorkerTaskKind task) => task switch
     {
-        WorkerTaskKind.WaterCrops => "Walk to dry, growing crops on the farm and water them. Rain and already-watered crops are skipped.",
-        WorkerTaskKind.HarvestCrops => "Walk to ripe crops on the farm and harvest them. When finished, the worker wanders the Farm and repeats this order tomorrow.",
-        WorkerTaskKind.TendCrops => "Harvest ripe crops and water growing crops on the farm. Workers share available jobs.",
-        WorkerTaskKind.CollectForage => "Walk to the nearest reachable wild forage item in the selected outdoor area and collect it.",
-        WorkerTaskKind.ChopTrees => "Walk to the nearest reachable ordinary tree in the selected area, cut it down, and store its drops.",
-        WorkerTaskKind.ChopHardwood => "Walk to the nearest reachable hardwood source, including mahogany trees and large stumps or logs.",
-        WorkerTaskKind.ClearDebris => "Clear loose stones, weeds, and small fallen wood. Foragers work in their selected outdoor area; Farmers work on the farm.",
-        WorkerTaskKind.MineRocks => "Mine all reachable rocks and resource nodes on the current floor with a steel pickaxe. Dungeon Miners appear at the selected entrance and follow the host through active floors. Real drops use this worker's storage; completed rocks grant 1 Mining XP. Large boulders are excluded.",
-        WorkerTaskKind.MineOreGems => "Mine ore, gem, coal, geode and cinder-shard nodes, and gather loose quartz, fire quartz, frozen tears and earth crystals. Once these resources are exhausted in Mines or Skull Cavern, break stones to find a ladder or shaft, then wait for the host to descend. Quarry has no deeper floor. Volcano uses fixed exits and player-operated gates and lava crossings; it has no hidden ladders.",
-        WorkerTaskKind.FindLadder => "Break stones until a real ladder or shaft is available in Mines or Skull Cavern, then follow when the host descends. Infested floors require the player to defeat monsters; terminal floors, Quarry and Volcano have no hidden ladder to uncover. Workers never create stairs, open gates or advance alone.",
-        WorkerTaskKind.SlayMonsters => "Fight real monsters in the combat area. Mines and Skull Cavern follow the host farmer onto active floors.",
-        WorkerTaskKind.Fish => "Teleport to a clear shore in the selected area and repeatedly cast until midnight. Catches follow location, season, time and weather. Default: 30 minutes; Rapid fishing: 15; Prize catch: 60. Legendary fish are excluded. Fish go to this worker's chest or shipping fallback and grant worker Fishing XP.",
-        WorkerTaskKind.MiningExpedition => "Station at the selected expedition entrance and produce mining resources every active in-game hour, from 6:00 to 22:00. Rewards scale with the host's deepest mine floor and today's shared luck. Each batch grants 5 Mining XP and goes to this worker's chest or shipping bin.",
-        WorkerTaskKind.ExploreArea => "Teleport to the selected dungeon entrance and explore independently for loot every in-game hour, from 6:00 to 22:00. Exploration is simulated; the worker stays at the entrance. Loot goes to this worker's selected chest or shipping-bin fallback. Completed runs grant this worker 5 Combat XP; only monster drops are collected, with stone excluded.",
-        _ => "Stop the current order and return to the worker's home tile. Daily wages still apply while hired.",
+        WorkerTaskKind.WaterCrops => WorkerText.Get("menu.walk-to-dry-growing-crops-on-the", "Walk to dry, growing crops on the farm and water them. Rain and already-watered crops are skipped."),
+        WorkerTaskKind.HarvestCrops => WorkerText.Get("menu.walk-to-ripe-crops-on-the-farm", "Walk to ripe crops on the farm and harvest them. When finished, the worker wanders the Farm and repeats this order tomorrow."),
+        WorkerTaskKind.TendCrops => WorkerText.Get("menu.harvest-ripe-crops-and-water-growing-crops", "Harvest ripe crops and water growing crops on the farm. Workers share available jobs."),
+        WorkerTaskKind.CollectForage => WorkerText.Get("menu.walk-to-the-nearest-reachable-wild-forage", "Walk to the nearest reachable wild forage item in the selected outdoor area and collect it."),
+        WorkerTaskKind.ChopTrees => WorkerText.Get("menu.walk-to-the-nearest-reachable-ordinary-tree", "Walk to the nearest reachable ordinary tree in the selected area, cut it down, and store its drops."),
+        WorkerTaskKind.ChopHardwood => WorkerText.Get("menu.walk-to-the-nearest-reachable-hardwood-source", "Walk to the nearest reachable hardwood source, including mahogany trees and large stumps or logs."),
+        WorkerTaskKind.ClearDebris => WorkerText.Get("menu.clear-loose-stones-weeds-and-small-fallen", "Clear loose stones, weeds, and small fallen wood. Foragers work in their selected outdoor area; Farmers work on the farm."),
+        WorkerTaskKind.MineRocks => WorkerText.Get("menu.mine-all-reachable-rocks-and-resource-nodes", "Mine all reachable rocks and resource nodes on the current floor with a steel pickaxe. Dungeon Miners appear at the selected entrance and follow the host through active floors. Real drops use this worker's storage; completed rocks grant 1 Mining XP. Large boulders are excluded."),
+        WorkerTaskKind.MineOreGems => WorkerText.Get("menu.mine-ore-gem-coal-geode-and-cinder", "Mine ore, gem, coal, geode and cinder-shard nodes, and gather loose quartz, fire quartz, frozen tears and earth crystals. Once these resources are exhausted in Mines or Skull Cavern, break stones to find a ladder or shaft, then wait for the host to descend. Quarry has no deeper floor. Volcano uses fixed exits and player-operated gates and lava crossings; it has no hidden ladders."),
+        WorkerTaskKind.FindLadder => WorkerText.Get("menu.break-stones-until-a-real-ladder-or", "Break stones until a real ladder or shaft is available in Mines or Skull Cavern, then follow when the host descends. Infested floors require the player to defeat monsters; terminal floors, Quarry and Volcano have no hidden ladder to uncover. Workers never create stairs, open gates or advance alone."),
+        WorkerTaskKind.SlayMonsters => WorkerText.Get("menu.fight-real-monsters-in-the-combat-area", "Fight real monsters in the combat area. Mines and Skull Cavern follow the host farmer onto active floors."),
+        WorkerTaskKind.Fish => WorkerText.Get("menu.teleport-to-a-clear-shore-in-the", "Teleport to a clear shore in the selected area and repeatedly cast until 22:00. Catches follow location, season, time and weather. Default: 30 minutes; Rapid fishing: 15; Prize catch: 60. Legendary fish are excluded. Fish go to this worker's chest or shipping fallback and grant worker Fishing XP."),
+        WorkerTaskKind.MiningExpedition => WorkerText.Get("menu.station-at-the-selected-expedition-entrance-and", "Station at the selected expedition entrance and produce mining resources every active in-game hour, from 6:00 to 22:00. Rewards scale with the host's deepest mine floor and today's shared luck. Each batch grants 5 Mining XP and goes to this worker's chest or shipping bin."),
+        WorkerTaskKind.ExploreArea => WorkerText.Get("menu.teleport-to-the-selected-dungeon-entrance-and", "Teleport to the selected dungeon entrance and explore independently for loot every in-game hour, from 6:00 to 22:00. Exploration is simulated; the worker stays at the entrance. Loot goes to this worker's selected chest or shipping-bin fallback. Completed runs grant this worker 5 Combat XP; only monster drops are collected, with stone excluded."),
+        _ => WorkerText.Get("menu.stop-the-current-order-and-return-to", "Stop the current order and return to the worker's home tile. Daily wages still apply while hired."),
     };
 }

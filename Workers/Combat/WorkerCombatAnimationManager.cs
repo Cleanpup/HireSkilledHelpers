@@ -72,11 +72,10 @@ internal sealed class WorkerCombatAnimationManager
         this.weaponRenderer = null;
     }
 
-    public void UpdateClients()
+    public void UpdateClients(IReadOnlySet<NPC> present)
     {
         if (!Context.IsWorldReady || Context.IsMainPlayer)
             return;
-        HashSet<NPC> present = this.shell.GetSpawnedWorkers(recoverStale: false).ToHashSet();
         foreach (NPC worker in this.swings.Keys.Where(worker => !present.Contains(worker)).ToArray())
             this.Stop(worker);
         foreach (NPC worker in present)

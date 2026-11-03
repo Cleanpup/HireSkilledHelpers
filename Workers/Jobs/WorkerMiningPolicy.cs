@@ -29,9 +29,9 @@ internal static class WorkerMiningPolicy
         => task is WorkerTaskKind.MineRocks or WorkerTaskKind.MineOreGems or WorkerTaskKind.FindLadder;
     public static string GetLabel(string area) => area switch
     {
-        SkullCavern => "Skull Cavern",
-        Volcano => "Ginger Island Volcano",
-        _ => area,
+        SkullCavern => WorkerText.Get("area.skull-cavern", "Skull Cavern"),
+        Volcano => WorkerText.Get("area.ginger-island-volcano", "Ginger Island Volcano"),
+        _ => WorkerText.Get("area.mining." + area, area),
     };
     public static string GetLocationName(string area) => area switch
     {
