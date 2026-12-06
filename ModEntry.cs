@@ -28,6 +28,7 @@ internal sealed class ModEntry : Mod
             return text.HasValue() ? text.ToString() : null;
         });
         this.config = helper.ReadConfig<ModConfig>();
+        this.config.ApplyWorkerSettings();
         this.workerAccess = new WorkerAccessManager(helper, this.ModManifest, this.Monitor, this.config.BypassWorkerUnlockEvent);
         this.workerPermitEvent = new WorkerPermitEventManager(helper, this.Monitor,
             () => this.workerAccess.IsUnlocked, this.workerAccess.GrantPermission);
@@ -83,6 +84,7 @@ internal sealed class ModEntry : Mod
             menu.Register(this.ModManifest, reset: () => this.config = new ModConfig(), save: () =>
             {
                 this.Helper.WriteConfig(this.config);
+                this.config.ApplyWorkerSettings();
                 this.workerAccess.SetBypass(this.config.BypassWorkerUnlockEvent);
             });
             menu.AddKeybind(this.ModManifest, getValue: () => this.config.OpenBusinessMenuKey,
@@ -95,6 +97,28 @@ internal sealed class ModEntry : Mod
                 name: () => WorkerText.Get("config.skip-farmhand-permission-event", "Skip farmhand permission event"),
                 tooltip: () => WorkerText.Get("config.enable-farm-crew-immediately-without-waiting-for", "Enable Farm Crew immediately without waiting for Lewis's Spring 8 visit. The host's setting applies to the whole farm. Turning this off requires the visit unless this farm has already completed it."),
                 fieldId: "BypassWorkerUnlockEvent");
+            // Apply economic settings before a farm loads, avoiding mid-day payment changes.
+            menu.SetTitleScreenOnlyForNextOptions(this.ModManifest, true);
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerStartingStamina,
+                value => this.config.WorkerStartingStamina = value,
+                () => WorkerText.Get("config.worker-base-stamina", "Worker starting stamina"),
+                min: 1, max: WorkerStaminaPolicy.MaximumStartingStamina, fieldId: nameof(ModConfig.WorkerStartingStamina));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerBaseDailyWage,
+                value => this.config.WorkerBaseDailyWage = value,
+                () => WorkerText.Get("config.worker-base-wage", "Worker base daily wage"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerBaseDailyWage));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerLevelFiveDailyRaise,
+                value => this.config.WorkerLevelFiveDailyRaise = value,
+                () => WorkerText.Get("config.worker-level-five-wage", "Daily raise per level-5 perk"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerLevelFiveDailyRaise));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerLevelSevenDailyRaise,
+                value => this.config.WorkerLevelSevenDailyRaise = value,
+                () => WorkerText.Get("config.worker-level-seven-wage", "Daily raise for the level-7 perk"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerLevelSevenDailyRaise));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerLevelTenDailyRaise,
+                value => this.config.WorkerLevelTenDailyRaise = value,
+                () => WorkerText.Get("config.worker-level-ten-wage", "Daily raise per level-10 perk"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerLevelTenDailyRaise));
         }
         catch (Exception ex)
         {

@@ -6,11 +6,17 @@ internal enum WorkerStaminaAction { Free, Water, Axe, Pickaxe, FishingCast }
 internal static class WorkerStaminaPolicy
 {
     // Farmer's starting maxStamina. Workers don't own stardrops or enchanted tools.
-    public const float Maximum = 270;
+    public const int DefaultStartingStamina = 270;
+    public const int MaximumStartingStamina = 10000;
+    public static int StartingStamina { get; private set; } = DefaultStartingStamina;
+
+    public static void Configure(int startingStamina)
+        => StartingStamina = Math.Clamp(startingStamina, 1, MaximumStartingStamina);
     // Worker-specific idle recovery: 10 energy per 10 active game minutes.
     public const float RecoveryPerMinute = 1;
 
-    public static float ValidMaximum(float maximum) => maximum == Maximum * 2 ? Maximum * 2 : Maximum;
+    public static float ValidMaximum(float maximum) => float.IsFinite(maximum) && maximum >= 1 && maximum <= MaximumStartingStamina * 2
+        ? maximum : DefaultStartingStamina;
 
     public static float ResumeThreshold(WorkerStaminaState state) => ValidMaximum(state.Maximum) * 0.2f;
 

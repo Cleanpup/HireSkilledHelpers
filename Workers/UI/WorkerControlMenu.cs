@@ -1345,7 +1345,8 @@ internal sealed partial class WorkerControlMenu : IClickableMenu
         bool hasWorker = this.selectedWorkerId is not null;
         this.DrawButton(b, this.scheduleButton, WorkerText.Get("schedule.button", "Schedule"), hasWorker, Color.White, WorkerMenuArt.Icon.Ledger);
         bool paid = hasWorker && this.workerShellManager.CanWorkerWorkToday(this.selectedWorkerId!);
-        this.DrawButton(b, this.payButton, paid ? WorkerText.Get("menu.paid-today", "Paid today") : WorkerText.Get("menu.pay-g", "Pay {{dailyWage}}g", ("dailyWage", WorkerEmploymentTerms.DailyWage)), Context.IsMainPlayer && hasWorker && !paid, Color.White);
+        int dailyWage = hasWorker ? this.workerShellManager.GetWorkerDailyWage(this.selectedWorkerId!) : WorkerEmploymentTerms.DailyWage;
+        this.DrawButton(b, this.payButton, paid ? WorkerText.Get("menu.paid-today", "Paid today") : WorkerText.Get("menu.pay-g", "Pay {{dailyWage}}g", ("dailyWage", dailyWage)), Context.IsMainPlayer && hasWorker && !paid, Color.White);
         this.DrawButton(b, this.dismissButton, WorkerText.Get("menu.dismiss", "Dismiss"), Context.IsMainPlayer && hasWorker, Color.White);
     }
 

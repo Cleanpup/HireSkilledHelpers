@@ -3,8 +3,8 @@ namespace HireSkilledHelpers.Workers;
 /// <summary>Saved energy and recovery clock for one worker, independent of the player.</summary>
 internal sealed class WorkerStaminaState
 {
-    public float Current { get; set; } = WorkerStaminaPolicy.Maximum;
-    public float Maximum { get; set; } = WorkerStaminaPolicy.Maximum;
+    public float Current { get; set; } = WorkerStaminaPolicy.StartingStamina;
+    public float Maximum { get; set; } = WorkerStaminaPolicy.StartingStamina;
     public int Day { get; set; } = -1;
     public int LastObservedMinute { get; set; } = -1;
     public bool WasRecovering { get; set; }

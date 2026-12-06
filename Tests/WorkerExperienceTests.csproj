@@ -12,6 +12,7 @@
     <Compile Include="StaminaChecks.cs" />
     <Compile Include="PerkChecks.cs" />
     <Compile Include="WageChecks.cs" />
+    <Compile Include="ConfigurableWorkerChecks.cs" />
     <Compile Include="WorkerWageServiceStubs.cs" />
     <Compile Include="../Workers/Jobs/WorkerWagePolicy.cs" />
     <Compile Include="../Workers/WorkerShellManager.Wages.cs" />

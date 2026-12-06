@@ -372,7 +372,8 @@ internal sealed partial class WorkerShellManager
     {
         WorkerRosterEntry? entry = this.GetWorkerEntry(workerId);
         WorkerStaminaState state = entry?.Stamina?.Clone() ?? new();
-        WorkerStaminaPolicy.SynchronizeMaximum(state, WorkerPerkPolicy.MaximumStamina(entry?.Experience));
+        if (Context.IsMainPlayer)
+            WorkerStaminaPolicy.SynchronizeMaximum(state, WorkerPerkPolicy.MaximumStamina(entry?.Experience));
         return state;
     }
 
@@ -1056,10 +1057,13 @@ internal sealed partial class WorkerShellManager
             normalized.DisplayName = string.IsNullOrWhiteSpace(entry.DisplayName)
                 ? $"Worker {normalizedEntries.Count + 1}"
                 : entry.DisplayName.Trim();
-            this.ApplyWorkerPerks(normalized);
-            WorkerStaminaPolicy.Observe(normalized.Stamina, Game1.Date.TotalDays, Game1.timeOfDay, recovering: false);
-            // Loading establishes a fresh clock baseline; offline/menu time earns no recovery.
-            normalized.Stamina.LastObservedMinute = WorkerStaminaPolicy.Minute(Game1.timeOfDay);
+            if (Context.IsMainPlayer)
+            {
+                this.ApplyWorkerPerks(normalized);
+                WorkerStaminaPolicy.Observe(normalized.Stamina, Game1.Date.TotalDays, Game1.timeOfDay, recovering: false);
+                // Loading establishes a fresh clock baseline; offline/menu time earns no recovery.
+                normalized.Stamina.LastObservedMinute = WorkerStaminaPolicy.Minute(Game1.timeOfDay);
+            }
             if (!Enum.IsDefined(typeof(WorkerTaskKind), normalized.AssignedTask))
             {
                 normalized.AssignedTask = WorkerTaskKind.Idle;
@@ -1104,7 +1108,7 @@ internal sealed partial class WorkerShellManager
             normalized.LastInjuredDay = Math.Clamp(normalized.LastInjuredDay, -1, Game1.Date.TotalDays);
 
             // Host perk synchronization derives the rate; clients retain the mirrored host contract.
-            normalized.DailyWage = Math.Max(WorkerEmploymentTerms.DailyWage, normalized.DailyWage);
+            normalized.DailyWage = Math.Max(0, normalized.DailyWage);
             if (migrateEmployment)
             {
                 normalized.LastPaidDay = Game1.Date.TotalDays;

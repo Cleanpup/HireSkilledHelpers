@@ -86,7 +86,7 @@ internal sealed partial class WorkerControlMenu
             this.DrawSingleLineText(b, WorkerText.Get("wage.overview", "Applied perks · {{wage}}g/day · 1 / 6", ("wage", this.workerShellManager.GetWorkerDailyWage(id))), this.perkTitle, Ink, true);
             var cards = new List<(string Name, string Description, bool Active, int Cost)>
             {
-                (WorkerText.Get("menu.endurance", "Endurance"), WorkerText.Get("menu.work-skill-lv-5-540-stamina", "Work skill Lv. 5: 540 stamina"), WorkerPerkPolicy.HasStaminaPerk(xp), WorkerWagePolicy.LevelFiveIncrease),
+                (WorkerText.Get("menu.endurance", "Endurance"), WorkerText.Get("menu.work-skill-lv-5-stamina", "Work skill Lv. 5: {{stamina}} stamina", ("stamina", WorkerPerkPolicy.EnduranceStamina)), WorkerPerkPolicy.HasStaminaPerk(xp), WorkerWagePolicy.LevelFiveIncrease),
                 (WorkerText.Get("menu.vitality", "Vitality"), WorkerText.Get("menu.combat-lv-5-double-health", "Combat Lv. 5: double health"), WorkerPerkPolicy.HasHealthPerk(xp), WorkerWagePolicy.LevelFiveIncrease),
                 (WorkerText.Get("menu.fleet-footed", "Fleet-footed"), WorkerText.Get("menu.any-skill-lv-7-75-movement-once", "Any skill Lv. 7: +75% movement once"), WorkerPerkPolicy.HasMovementPerk(xp), WorkerWagePolicy.LevelSevenIncrease),
             };

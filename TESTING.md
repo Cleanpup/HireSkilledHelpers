@@ -285,3 +285,9 @@ Confirm a worker already paid today is not charged again after an unlock. Advanc
 
 
 Overnight injury recovery regression: run Tests/RestChecks with GamePath. The tests compile WorkerCombatManager.Health and WorkerShellManager.Health directly and exercise 100/200/800 HP at zero, 20% and 25%, with the morning update before/after cache reset or without reset. Verify the next day restores full current maximum, releases injury/defeat rest, and retains the assigned job; subsequent damage remains until another day. Same-day serialized reload and perk switches must not heal. Farmhands only display host mirrors. In-game, injure a level-eight Fighter to about 40/200, allow cabin sleep, and advance a day: the profile should read 200/200 and the worker should resume the assigned job if paid. Repeat with defeat and a save/reload, and confirm fresh injuries still require resting until tomorrow.
+
+### Configurable starting stamina and wages
+
+From the title screen, use Generic Mod Config Menu or edit `config.json` while the game is closed. `WorkerStartingStamina` defaults to 270 and Endurance doubles it. `WorkerBaseDailyWage` defaults to 100g, with daily raises of 400g per level-5 perk, 500g at level 7, and 1000g per selected level-10 perk. Set all three `WorkerLevel*DailyRaise` settings to 0 for a fixed wage. The 500g hiring fee still includes the first day's pay.
+
+With starting stamina set to 540 and all raises set to 0, check a new worker starts at 540, Endurance raises the cap to 1080 without refilling a partially spent bar, and new perks never increase the wage. Check the rate shown in the panel matches the amount actually collected the next day. Saving and reloading must not charge the same day twice. With a different farmhand config, verify they see the host's current stamina and wage. `Tests/WorkerExperienceTests.csproj` covers policy, serialized state and once-per-day payment in fixtures.
