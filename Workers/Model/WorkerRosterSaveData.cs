@@ -15,4 +15,8 @@ internal sealed class WorkerRosterSaveData
     public WorkerHarvestDestination? HarvestDestination { get; set; }
 
     public List<WorkerRosterEntry> Workers { get; set; } = new();
+
+    public WorkerPerkDisplaySettings? PerkDisplaySettings { get; set; }
 }
+
+internal sealed record WorkerPerkDisplaySettings(int EnduranceStamina, int LevelFiveIncrease, int LevelSevenIncrease, int LevelTenIncrease);

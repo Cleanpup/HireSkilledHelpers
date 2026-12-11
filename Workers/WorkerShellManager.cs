@@ -29,6 +29,7 @@ internal sealed partial class WorkerShellManager
     private readonly List<(NPC Worker, GameLocation Location)> detachedWorkers = new();
     private readonly Dictionary<string, NPC> clientAppearanceWorkers = new(StringComparer.OrdinalIgnoreCase);
     private string? lastMirrorPayload;
+    private WorkerPerkDisplaySettings? hostPerkDisplaySettings;
     private int nextWorkerNumber = 1;
     private readonly WorkerNoticePolicy notices = new();
 
@@ -737,6 +738,17 @@ internal sealed partial class WorkerShellManager
         this.detachedWorkers.Clear();
     }
 
+    public WorkerPerkDisplaySettings GetPerkDisplaySettings()
+        => Context.IsMainPlayer ? GetLocalPerkDisplaySettings() : this.hostPerkDisplaySettings ?? DefaultPerkDisplaySettings;
+
+    private static readonly WorkerPerkDisplaySettings DefaultPerkDisplaySettings = new(
+        WorkerStaminaPolicy.DefaultStartingStamina * 2, WorkerWagePolicy.DefaultLevelFiveIncrease,
+        WorkerWagePolicy.DefaultLevelSevenIncrease, WorkerWagePolicy.DefaultLevelTenIncrease);
+
+    private static WorkerPerkDisplaySettings GetLocalPerkDisplaySettings()
+        => new(WorkerPerkPolicy.EnduranceStamina, WorkerWagePolicy.LevelFiveIncrease,
+            WorkerWagePolicy.LevelSevenIncrease, WorkerWagePolicy.LevelTenIncrease);
+
     public WorkerRosterSaveData GetRosterSnapshot()
     {
         return new WorkerRosterSaveData
@@ -755,6 +767,7 @@ internal sealed partial class WorkerShellManager
             return;
         }
 
+        this.hostPerkDisplaySettings = snapshot.PerkDisplaySettings;
         this.savedWorkers.Clear();
         this.savedWorkers.AddRange(this.NormalizeRosterEntries(snapshot.Workers ?? new List<WorkerRosterEntry>(), migrateEmployment: false));
         WorkerRosterMigration.ApplySharedHarvestDestination(new WorkerRosterSaveData
@@ -978,6 +991,7 @@ internal sealed partial class WorkerShellManager
         this.runtimeWorkers.Clear();
         this.nextStaleRecoveryTicks.Clear();
         this.lastMirrorPayload = null;
+        this.hostPerkDisplaySettings = null;
         this.nextWorkerNumber = 1;
         this.DisposeAllGeneratedSpriteSheets();
     }
@@ -1151,6 +1165,7 @@ internal sealed partial class WorkerShellManager
         this.NotifyIdleTransitions();
         WorkerRosterSaveData saveData = this.GetRosterSnapshot();
         this.helper.Data.WriteSaveData(this.rosterSaveDataKey, saveData);
+        saveData.PerkDisplaySettings = GetLocalPerkDisplaySettings();
         string payload = JsonSerializer.Serialize(saveData);
         Game1.getFarm().modData[this.rosterMirrorDataKey] = payload;
     }
