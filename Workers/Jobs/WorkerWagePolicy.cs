@@ -3,7 +3,17 @@ namespace HireSkilledHelpers.Workers;
 /// <summary>Daily pay is derived from active distinct perks, never accumulated on selection or reload.</summary>
 internal static class WorkerWagePolicy
 {
-    public const int LevelFiveIncrease = 400, LevelSevenIncrease = 500, LevelTenIncrease = 1000;
+    public const int DefaultLevelFiveIncrease = 400, DefaultLevelSevenIncrease = 500, DefaultLevelTenIncrease = 1000;
+    public static int LevelFiveIncrease { get; private set; } = DefaultLevelFiveIncrease;
+    public static int LevelSevenIncrease { get; private set; } = DefaultLevelSevenIncrease;
+    public static int LevelTenIncrease { get; private set; } = DefaultLevelTenIncrease;
+
+    public static void Configure(int levelFive, int levelSeven, int levelTen)
+    {
+        LevelFiveIncrease = Math.Clamp(levelFive, 0, WorkerEmploymentTerms.MaximumDailyWageComponent);
+        LevelSevenIncrease = Math.Clamp(levelSeven, 0, WorkerEmploymentTerms.MaximumDailyWageComponent);
+        LevelTenIncrease = Math.Clamp(levelTen, 0, WorkerEmploymentTerms.MaximumDailyWageComponent);
+    }
     private static readonly WorkerSkill[] Skills = Enum.GetValues<WorkerSkill>();
 
     public static int PerkBonus(WorkerSkillExperience? experience, WorkerPerkChoices? perks)

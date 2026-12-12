@@ -81,21 +81,22 @@ internal sealed partial class WorkerControlMenu
         }
         string id = worker.Value.WorkerId;
         WorkerSkillExperience xp = this.workerShellManager.GetWorkerExperience(id);
+        var settings = this.workerShellManager.GetPerkDisplaySettings();
         if (this.perkPage == 0)
         {
             this.DrawSingleLineText(b, WorkerText.Get("wage.overview", "Applied perks · {{wage}}g/day · 1 / 6", ("wage", this.workerShellManager.GetWorkerDailyWage(id))), this.perkTitle, Ink, true);
             var cards = new List<(string Name, string Description, bool Active, int Cost)>
             {
-                (WorkerText.Get("menu.endurance", "Endurance"), WorkerText.Get("menu.work-skill-lv-5-540-stamina", "Work skill Lv. 5: 540 stamina"), WorkerPerkPolicy.HasStaminaPerk(xp), WorkerWagePolicy.LevelFiveIncrease),
-                (WorkerText.Get("menu.vitality", "Vitality"), WorkerText.Get("menu.combat-lv-5-double-health", "Combat Lv. 5: double health"), WorkerPerkPolicy.HasHealthPerk(xp), WorkerWagePolicy.LevelFiveIncrease),
-                (WorkerText.Get("menu.fleet-footed", "Fleet-footed"), WorkerText.Get("menu.any-skill-lv-7-75-movement-once", "Any skill Lv. 7: +75% movement once"), WorkerPerkPolicy.HasMovementPerk(xp), WorkerWagePolicy.LevelSevenIncrease),
+                (WorkerText.Get("menu.endurance", "Endurance"), WorkerText.Get("menu.work-skill-lv-5-stamina", "Work skill Lv. 5: {{stamina}} stamina", ("stamina", settings.EnduranceStamina)), WorkerPerkPolicy.HasStaminaPerk(xp), settings.LevelFiveIncrease),
+                (WorkerText.Get("menu.vitality", "Vitality"), WorkerText.Get("menu.combat-lv-5-double-health", "Combat Lv. 5: double health"), WorkerPerkPolicy.HasHealthPerk(xp), settings.LevelFiveIncrease),
+                (WorkerText.Get("menu.fleet-footed", "Fleet-footed"), WorkerText.Get("menu.any-skill-lv-7-75-movement-once", "Any skill Lv. 7: +75% movement once"), WorkerPerkPolicy.HasMovementPerk(xp), settings.LevelSevenIncrease),
             };
             foreach (WorkerSkill skill in Enum.GetValues<WorkerSkill>())
             {
                 int choice = this.workerShellManager.GetActivePerk(id, skill);
                 bool unlocked = WorkerExperiencePolicy.GetLevel(WorkerPerkPolicy.Experience(xp, skill)) >= 10;
                 cards.Add((WorkerText.Skill(skill.ToString()), choice > 0 ? WorkerPerkPolicy.Name(skill, choice)
-                    : unlocked ? WorkerText.Get("menu.choose-a-lv-10-perk", "Choose a Lv. 10 perk →") : WorkerText.Get("menu.unlocks-at-lv-10", "Unlocks at Lv. 10"), choice > 0, WorkerWagePolicy.LevelTenIncrease));
+                    : unlocked ? WorkerText.Get("menu.choose-a-lv-10-perk", "Choose a Lv. 10 perk →") : WorkerText.Get("menu.unlocks-at-lv-10", "Unlocks at Lv. 10"), choice > 0, settings.LevelTenIncrease));
             }
             int h = Math.Max(1, (this.perkContent.Height - 18) / 4), w = (this.perkContent.Width - 8) / 2;
             for (int i = 0; i < cards.Count; i++)
@@ -129,15 +130,15 @@ internal sealed partial class WorkerControlMenu
                 active == choice ? Leaf : MutedInk, maximumScale: .85f);
             string description = WorkerPerkPolicy.Description(selected, choice);
             string cost = active > 0
-                ? WorkerText.Get("wage.included", "{{amount}}g/day included", ("amount", WorkerWagePolicy.LevelTenIncrease))
-                : WorkerText.Get("wage.perk-cost", "+{{amount}}g/day", ("amount", WorkerWagePolicy.LevelTenIncrease));
+                ? WorkerText.Get("wage.included", "{{amount}}g/day included", ("amount", settings.LevelTenIncrease))
+                : WorkerText.Get("wage.perk-cost", "+{{amount}}g/day", ("amount", settings.LevelTenIncrease));
             this.DrawSingleLineText(b, cost, new(button.bounds.X + 12, button.bounds.Bottom - titleHeight * 2 - 12, button.bounds.Width - 24, titleHeight), Ink, maximumScale: .85f, ellipsize: true);
             int available = button.bounds.Height - titleHeight * 3 - 30;
             if (available >= 24) this.DrawText(b, description,
                 new(button.bounds.X + 12, button.bounds.Y + titleHeight + 12, button.bounds.Width - 24, available), MutedInk);
             this.perkHoverCards.Add((button.bounds, description + "\n" + cost + "\n" + status
                 + WorkerText.Get("menu.only-one-choice-per-skill-different-skills", ". Only one choice per skill; different skills stack.") + "\n"
-                + WorkerText.Get("wage.capstone-help", "Each selected level-10 skill adds {{amount}}g/day. Switching that skill's perk adds no further increase.", ("amount", WorkerWagePolicy.LevelTenIncrease))));
+                + WorkerText.Get("wage.capstone-help", "Each selected level-10 skill adds {{amount}}g/day. Switching that skill's perk adds no further increase.", ("amount", settings.LevelTenIncrease))));
         }
     }
 

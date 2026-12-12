@@ -1,3 +1,4 @@
+using System.Globalization;
 using HireSkilledHelpers.Workers;
 using HireSkilledHelpers.Integrations;
 using HarmonyLib;
@@ -28,6 +29,7 @@ internal sealed class ModEntry : Mod
             return text.HasValue() ? text.ToString() : null;
         });
         this.config = helper.ReadConfig<ModConfig>();
+        this.config.ApplyWorkerSettings();
         this.workerAccess = new WorkerAccessManager(helper, this.ModManifest, this.Monitor, this.config.BypassWorkerUnlockEvent);
         this.workerPermitEvent = new WorkerPermitEventManager(helper, this.Monitor,
             () => this.workerAccess.IsUnlocked, this.workerAccess.GrantPermission);
@@ -80,8 +82,18 @@ internal sealed class ModEntry : Mod
         {
             IGenericModConfigMenuApi? menu = this.Helper.ModRegistry.GetApi<IGenericModConfigMenuApi>("spacechase0.GenericModConfigMenu");
             if (menu is null) return;
-            menu.Register(this.ModManifest, reset: () => this.config = new ModConfig(), save: () =>
+            const string customPreset = "custom";
+            string[] staminaPresets = { "540", "720", "900", "1080", customPreset };
+            int? selectedStaminaPreset = null;
+            int customStamina = this.config.WorkerStartingStamina;
+            menu.Register(this.ModManifest, reset: this.ResetMenuConfig, save: () =>
             {
+                if (!Context.IsWorldReady)
+                {
+                    this.config.WorkerStartingStamina = selectedStaminaPreset ?? customStamina;
+                    this.config.ApplyWorkerSettings();
+                }
+
                 this.Helper.WriteConfig(this.config);
                 this.workerAccess.SetBypass(this.config.BypassWorkerUnlockEvent);
             });
@@ -95,11 +107,56 @@ internal sealed class ModEntry : Mod
                 name: () => WorkerText.Get("config.skip-farmhand-permission-event", "Skip farmhand permission event"),
                 tooltip: () => WorkerText.Get("config.enable-farm-crew-immediately-without-waiting-for", "Enable Farm Crew immediately without waiting for Lewis's Spring 8 visit. The host's setting applies to the whole farm. Turning this off requires the visit unless this farm has already completed it."),
                 fieldId: "BypassWorkerUnlockEvent");
+            // Apply economic settings before a farm loads, avoiding mid-day payment changes.
+            menu.SetTitleScreenOnlyForNextOptions(this.ModManifest, true);
+            menu.AddTextOption(this.ModManifest, () =>
+            {
+                string current = this.config.WorkerStartingStamina.ToString(CultureInfo.InvariantCulture);
+                return Array.IndexOf(staminaPresets, current) >= 0 ? current : customPreset;
+            }, value => selectedStaminaPreset = int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int stamina) ? stamina : null,
+                () => WorkerText.Get("config.worker-base-stamina", "Worker starting stamina"),
+                allowedValues: staminaPresets,
+                formatAllowedValue: value => value == customPreset ? WorkerText.Get("config.worker-stamina-custom-choice", "Custom") : value);
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerStartingStamina,
+                value => customStamina = Math.Clamp(value, 1, WorkerStaminaPolicy.MaximumStartingStamina),
+                () => WorkerText.Get("config.worker-stamina-custom-value", "Custom stamina"),
+                tooltip: () => WorkerText.Get("config.worker-stamina-custom-tooltip", "Choose Custom above to use this value (1–{{max}}).",
+                    ("max", WorkerStaminaPolicy.MaximumStartingStamina)),
+                fieldId: nameof(ModConfig.WorkerStartingStamina));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerBaseDailyWage,
+                value => { if (!Context.IsWorldReady) this.config.WorkerBaseDailyWage = value; },
+                () => WorkerText.Get("config.worker-base-wage", "Worker base daily wage"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerBaseDailyWage));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerLevelFiveDailyRaise,
+                value => { if (!Context.IsWorldReady) this.config.WorkerLevelFiveDailyRaise = value; },
+                () => WorkerText.Get("config.worker-level-five-wage", "Daily raise per level-5 perk"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerLevelFiveDailyRaise));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerLevelSevenDailyRaise,
+                value => { if (!Context.IsWorldReady) this.config.WorkerLevelSevenDailyRaise = value; },
+                () => WorkerText.Get("config.worker-level-seven-wage", "Daily raise for the level-7 perk"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerLevelSevenDailyRaise));
+            menu.AddNumberOption(this.ModManifest, () => this.config.WorkerLevelTenDailyRaise,
+                value => { if (!Context.IsWorldReady) this.config.WorkerLevelTenDailyRaise = value; },
+                () => WorkerText.Get("config.worker-level-ten-wage", "Daily raise per level-10 perk"),
+                min: 0, max: WorkerEmploymentTerms.MaximumDailyWageComponent, fieldId: nameof(ModConfig.WorkerLevelTenDailyRaise));
         }
         catch (Exception ex)
         {
             this.Monitor.Log($"Optional Generic Mod Config Menu integration is unavailable: {ex.Message}", LogLevel.Warn);
         }
+    }
+
+    private void ResetMenuConfig()
+    {
+        ModConfig defaults = new();
+        if (!Context.IsWorldReady)
+        {
+            this.config = defaults;
+            return;
+        }
+
+        this.config.OpenBusinessMenuKey = defaults.OpenBusinessMenuKey;
+        this.config.BypassWorkerUnlockEvent = defaults.BypassWorkerUnlockEvent;
     }
 
     private void OnSaveLoaded(object? sender, SaveLoadedEventArgs e)

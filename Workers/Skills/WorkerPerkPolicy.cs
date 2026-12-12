@@ -13,7 +13,9 @@ internal static class WorkerPerkPolicy
         => skills is not null && Unlocked(skills.Combat);
 
     public static float MaximumStamina(WorkerSkillExperience? skills)
-        => WorkerStaminaPolicy.Maximum * (HasStaminaPerk(skills) ? 2 : 1);
+        => HasStaminaPerk(skills) ? EnduranceStamina : WorkerStaminaPolicy.StartingStamina;
+
+    public static int EnduranceStamina => WorkerStaminaPolicy.StartingStamina * 2;
 
     public static int MaximumHealth(WorkerSkillExperience? skills, WorkerPerkChoices? choices = null)
         => WorkerCombatPolicy.MaxHealth * (HasHealthPerk(skills) ? 2 : 1)

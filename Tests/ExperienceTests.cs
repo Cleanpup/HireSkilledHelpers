@@ -8,6 +8,7 @@ ProfessionChecks.Run();
 WorkerUnlockChecks.Run();
 WorkerAccessServiceChecks.Run();
 WageChecks.Run();
+ConfigurableWorkerChecks.Run();
 
 static void Equal<T>(T expected, T actual, string scenario)
 {
