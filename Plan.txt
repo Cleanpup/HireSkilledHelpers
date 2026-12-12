@@ -294,3 +294,7 @@ Daily pay is 100g plus 400g for Endurance, 400g for Vitality, 500g once for Flee
 
 Overnight injury recovery correction — 1.2.1
 Combat health caches now carry their own day. The first host health update on a new date restores the current perk maximum unless valid same-day damage is already saved, independently of the timing of DayStarted/cache reset. Cached defeat checks expire by date too, and host profile/rest reads ignore stale NPC health mirrors. Same-day reloads, assignments and perk changes retain damage. Tests/RestChecks compiles the production health/read/write partials and rest controller, checking normal, early-update and missing-reset day transitions, saved reloads, 40/200 injuries, defeat, boosted maxima and client authority.
+
+
+Configurable worker stamina and wages — 1.2.2
+Merged PR #1 by Jees996. Title-screen GMCM controls provide stamina presets/custom values, base daily wages, and per-tier perk raises; defaults stay 270 stamina and 100g plus 400/500/1000g raises. Endurance doubles configured stamina, zero raises enable flat wages, and Pay shows each worker's actual amount. In-game Reset preserves economic settings. Host perk values mirror to farmhands for consistent descriptions and prices. New captions ship in all twelve locale catalogs. Desktop build, worker/wage/configuration, translation, and injury/rest checks pass; live test results remain pending.
